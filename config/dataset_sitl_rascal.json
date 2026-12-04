@@ -1,0 +1,24 @@
+{
+  "duration_s": 75,
+  "timestep_s": 0.01,
+  "random_seed": 42,
+  "output_dir": "outputs",
+  "update_rates_hz": {
+    "camera": 5
+  },
+  "aircraft": {
+    "model": "Rascal",
+    "latitude_deg": 18.668369,
+    "longitude_deg": 73.88858,
+    "altitude_m": 80,
+    "heading_deg": 0,
+    "true_airspeed_mps": 22
+  },
+  "dataset": {
+    "terrain_image": "../outputs/terrain/pune_hd/esri/map.png",
+    "terrain_metadata": "../outputs/terrain/pune_hd/esri/metadata.json",
+    "camera_config": "camera_pune_hd.json",
+    "record_frames": false,
+    "record_video": false
+  }
+}

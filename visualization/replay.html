@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Visfly · 3D Flight Replay</title>
+<style>
+  :root { color-scheme: dark; font: 15px/1.4 system-ui, sans-serif; color: #edf5fa; background: #0b121a;
+    --muted: #9db1c1; --border: #2b3d4b; --surface: #15232e; --cyan: #72e5f0; --amber: #ffce7f; }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  main { max-width: 1440px; margin: 0 auto; padding: 24px clamp(14px, 3vw, 44px); }
+  header, .controls, .views, .legend, footer { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  header { justify-content: space-between; margin-bottom: 16px; }
+  h1 { font-size: clamp(24px, 3vw, 32px); letter-spacing: -.035em; margin: 0; font-weight: 650; }
+  .brand { color: var(--cyan); margin-right: 12px; font-size: 12px; letter-spacing: .13em; vertical-align: middle; text-transform: uppercase; }
+  #run { color: var(--muted); font: 12px ui-monospace, monospace; }
+  button, select { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--border);
+    border-radius: 7px; padding: 8px 12px; cursor: pointer; }
+  button:hover, select:hover { border-color: var(--cyan); }
+  button[aria-pressed="true"] { background: #1d3945; border-color: #508b99; color: #baf5ff; }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+  .views { gap: 5px; }
+  .scene { position: relative; overflow: hidden; border-radius: 13px 13px 0 0; border: 1px solid var(--border);
+    background: #141e29; height: clamp(340px, 62vh, 790px); }
+  canvas { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+  canvas.dragging { cursor: grabbing; }
+  .camera-controls { position: absolute; right: 12px; bottom: 12px; display: flex; align-items: center; gap: 5px;
+    justify-content: flex-end; flex-wrap: wrap; max-width: calc(100% - 24px); }
+  .camera-controls button { background: #101a23ef; }
+  .camera-controls button[aria-pressed="true"] { background: #1d3945; }
+  .tilt-control { display: flex; align-items: center; gap: 5px; padding: 6px 8px; border-radius: 6px;
+    background: #101a23ef; border: 1px solid var(--border); font-size: 12px; }
+  #tilt { width: clamp(58px, 10vw, 118px); accent-color: var(--cyan); cursor: pointer; }
+  #tilt-value { min-width: 2.5ch; text-align: right; font-variant-numeric: tabular-nums; }
+  .camera-hint { color: var(--muted); background: #101a23e8; border-radius: 5px; padding: 5px 8px;
+    font-size: 12px; margin-right: 4px; }
+  @media (max-width: 760px) { .camera-hint { display: none; } }
+  .hud { position: absolute; top: 13px; left: 13px; display: flex; flex-direction: column; gap: 7px; pointer-events: none; }
+  .metric { width: max-content; max-width: 90vw; background: #101a23e8; border: 1px solid #3a4b58; border-radius: 6px;
+    padding: 6px 9px; color: var(--muted); font-size: 12px; }
+  .metric strong { color: #edf5fa; font-weight: 600; }
+  #fix[data-withheld="true"] { color: var(--amber); }
+  .marker { position: absolute; pointer-events: none; transform: translate(-50%, -50%); padding: 1px 5px;
+    background: #101a23e8; color: #fff; font: 600 12px ui-monospace, monospace; border-radius: 4px; }
+  .marker[data-state="active"] { color: var(--amber); }
+  .marker[data-state="reached"] { color: var(--cyan); }
+  .controls { padding: 12px 14px; background: #0f1a23; border: 1px solid var(--border); border-top: 0; }
+  #replay-controls { border-radius: 0 0 13px 13px; }
+  #play { background: var(--cyan); border-color: var(--cyan); color: #0d242e; font-weight: 700; min-width: 86px; }
+  #seek { flex: 1; min-width: 120px; accent-color: var(--cyan); cursor: pointer; }
+  #clock { white-space: nowrap; font: 13px ui-monospace, monospace; color: var(--muted); }
+  #live-status { color: var(--muted); flex: 1; }
+  button:disabled, select:disabled, input:disabled { opacity: .52; cursor: default; }
+  .legend { gap: 16px; }
+  .legend label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
+  .legend input { accent-color: var(--cyan); }
+  .truth { color: var(--amber); } .fused { color: var(--cyan); }
+  footer { justify-content: space-between; color: var(--muted); font-size: 12px; margin-top: 14px; }
+  #error { position: absolute; inset: 50% 12px auto; text-align: center; color: var(--amber); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div><h1><span class="brand">Visfly</span>3D flight replay</h1><span id="run"></span></div>
+    <div class="views" role="group" aria-label="View">
+      <button data-view="overview" aria-pressed="true">Overview</button>
+      <button data-view="chase" aria-pressed="false">Chase</button>
+      <button data-view="top" aria-pressed="false">Top down</button>
+    </div>
+  </header>
+  <div class="scene" id="scene">
+    <canvas id="canvas" role="img" aria-label="3D aircraft trajectory over georeferenced terrain"></canvas>
+    <div id="error" role="alert" hidden></div>
+    <div class="hud">
+      <div class="metric">Altitude above terrain <strong id="height"></strong></div>
+      <div class="metric" id="waypoint-row">Route <strong id="waypoint"></strong></div>
+      <div class="metric" id="fix-row">Camera fix <strong id="fix"></strong></div>
+    </div>
+    <div class="camera-controls" role="group" aria-label="Camera controls">
+      <span class="camera-hint" id="camera-hint">Drag to orbit · Shift-drag to pan</span>
+      <button id="pan-mode" aria-pressed="false" title="Toggle drag-to-pan mode">Pan</button>
+      <label class="tilt-control" for="tilt">Tilt
+        <input id="tilt" type="range" min="5" max="90" step="1" value="45">
+        <output id="tilt-value" for="tilt">45°</output>
+      </label>
+      <button id="zoom-out" aria-label="Zoom out">−</button>
+      <button id="zoom-in" aria-label="Zoom in">+</button>
+      <button id="reset-view">Reset view</button>
+    </div>
+  </div>
+  <div class="controls" id="live-controls" hidden>
+    <button id="open-feed">Open telemetry</button>
+    <button id="load-snapshot">Load snapshot</button>
+    <input id="snapshot-file" type="file" accept=".jsonl" aria-label="Telemetry snapshot" hidden>
+    <span id="live-status" role="status">Select the simulation's JSONL file</span>
+  </div>
+  <div class="controls" id="replay-controls">
+    <button id="play">Play</button>
+    <input id="seek" type="range" min="0" max="1" step="any" value="0" aria-label="Simulation time">
+    <output id="clock" for="seek">0.00 s</output>
+    <select id="speed" aria-label="Playback speed">
+      <option value="0.25">0.25×</option><option value="0.5">0.5×</option>
+      <option value="1" selected>1×</option><option value="2">2×</option>
+    </select>
+    <button id="follow-latest" aria-pressed="false" hidden>Follow latest</button>
+  </div>
+  <footer>
+    <div class="legend" aria-label="Trails">
+      <label class="truth"><input type="checkbox" id="truth" checked> Ground truth</label>
+      <label class="fused" id="fused-row"><input type="checkbox" id="fused" checked> Fused estimate</label>
+    </div>
+    <span>Aircraft pose from JSBSim · Model shown at 3× scale</span>
+    <span id="credit"></span>
+  </footer>
+</main>
+<script id="replay-data" type="application/json">/*REPLAY_DATA*/</script>
+<img id="terrain" hidden alt="" src="/*TERRAIN_SOURCE*/">
+<script>
+/*LIVE_FEED*/
+/*RENDERER*/
+</script>
+</body>
+</html>

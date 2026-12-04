@@ -1,0 +1,62 @@
+{
+  "duration_s": 6.0,
+  "timestep_s": 0.01,
+  "random_seed": 42,
+  "output_dir": "outputs",
+  "update_rates_hz": {
+    "camera": 15.0,
+    "imu": 40.0
+  },
+  "aircraft": {
+    "model": "c172p",
+    "latitude_deg": 37.0,
+    "longitude_deg": -122.0,
+    "altitude_m": 180.0,
+    "heading_deg": 25.0,
+    "true_airspeed_mps": 45.0
+  },
+  "dataset": {
+    "terrain_image": "../outputs/terrain/esri_world_imagery/map.png",
+    "terrain_metadata": "../outputs/terrain/esri_world_imagery/metadata.json",
+    "camera_config": "camera_fusion_demo.json",
+    "record_frames": true,
+    "record_video": false,
+    "imu": {
+      "accel_bias_mps2": [
+        0.02,
+        -0.03,
+        0.04
+      ],
+      "gyro_bias_rad_s": [
+        0.001,
+        -0.002,
+        0.003
+      ],
+      "accel_noise_std_mps2": [
+        0.03,
+        0.03,
+        0.03
+      ],
+      "gyro_noise_std_rad_s": [
+        0.001,
+        0.001,
+        0.001
+      ],
+      "accel_bias_walk_mps2_per_sqrt_s": [
+        0.005,
+        0.005,
+        0.005
+      ],
+      "gyro_bias_walk_rad_s_per_sqrt_s": [
+        0.0002,
+        0.0002,
+        0.0002
+      ],
+      "mount_rpy_deg": [
+        5,
+        -3,
+        8
+      ]
+    }
+  }
+}

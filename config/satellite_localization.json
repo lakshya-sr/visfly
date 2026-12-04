@@ -1,0 +1,10 @@
+{
+  "max_features": 2500,
+  "ratio_threshold": 0.75,
+  "min_inliers": 12,
+  "min_inlier_fraction": 0.35,
+  "min_image_support": 0.035,
+  "ransac_threshold_px": 2.5,
+  "max_reprojection_rmse_px": 2.0,
+  "random_seed": 42
+}

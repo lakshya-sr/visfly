@@ -1,0 +1,22 @@
+{
+  "duration_s": 6.0,
+  "timestep_s": 0.01,
+  "random_seed": 42,
+  "output_dir": "outputs",
+  "update_rates_hz": {"camera": 15.0},
+  "aircraft": {
+    "model": "c172p",
+    "latitude_deg": 37.0,
+    "longitude_deg": -122.0,
+    "altitude_m": 180.0,
+    "heading_deg": 25.0,
+    "true_airspeed_mps": 45.0
+  },
+  "dataset": {
+    "terrain_image": "../assets/terrain/demo.png",
+    "terrain_metadata": "../assets/terrain/demo.json",
+    "camera_config": "camera.json",
+    "record_frames": true,
+    "record_video": true
+  }
+}

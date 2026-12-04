@@ -1,0 +1,18 @@
+{
+  "simulation_config": "dataset_demo.json",
+  "odometry_config": "odometry_demo.json",
+  "dimensions": 2,
+  "relative_step": 15,
+  "variants": [
+    {"name": "lower_resolution", "factor": "camera_resolution_px", "value": [160, 120]},
+    {"name": "image_noise", "factor": "noise_std_dn", "value": 24.0},
+    {"name": "gaussian_blur", "factor": "gaussian_sigma_px", "value": 2.0},
+    {"name": "brightness_variation", "factor": "brightness_range_dn", "value": 45.0},
+    {
+      "name": "bank_maneuver",
+      "factor": "aileron_schedule",
+      "value": [{"tick": 100, "value": 0.18}, {"tick": 200, "value": -0.18}, {"tick": 300, "value": 0.0}]
+    },
+    {"name": "longer_flight", "factor": "duration_s", "value": 14.0}
+  ]
+}

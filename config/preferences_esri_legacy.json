@@ -1,0 +1,26 @@
+{
+  "url": "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+  "zoom": 17,
+  "tile_size": 256,
+  "northwest": [
+    37.0045,
+    -122.0056
+  ],
+  "southeast": [
+    36.9955,
+    -121.9944
+  ],
+  "width_px": 901,
+  "height_px": 901,
+  "resolution_m_per_px": 1.0,
+  "terrain_down_m": 0.0,
+  "geographic_origin": {
+    "datum": "WGS84",
+    "latitude_deg": 37.0,
+    "longitude_deg": -122.0,
+    "ellipsoid_height_m": 0.0
+  },
+  "downloader": "https://github.com/andolg/satellite-imagery-downloader/tree/a77d0a17f23f32e5f2c0b5ca85378cd0353fbdbf",
+  "attribution": "Esri, Maxar, Earthstar Geographics, and the GIS User Community",
+  "license": "https://www.arcgis.com/home/item.html?id=10df2279f9684e4a9f6a7f08febac2a9"
+}

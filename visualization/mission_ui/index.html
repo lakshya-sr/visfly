@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mission Control · Visfly</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="wordmark"><span class="mark" aria-hidden="true">↗</span> VISFLY <span class="separator"></span> <strong>Mission Control</strong></div>
+    <div class="connection"><span></span> Local SITL <b id="aircraft-model"></b></div>
+  </header>
+  <main>
+    <section class="workspace" id="workspace" aria-label="Mission workspace">
+      <div class="viewer">
+        <div class="viewer-header">
+          <div class="tabs" role="group" aria-label="Viewer">
+            <button id="map-tab" aria-pressed="true">Terrain map</button>
+            <button id="camera-tab" aria-pressed="false">Onboard camera</button>
+            <button id="orbit-tab" disabled>3D replay</button>
+          </div>
+          <span class="viewer-label" id="viewer-label">Route planning</span>
+        </div>
+        <div class="scene">
+          <canvas id="map" aria-label="Satellite terrain, flight path and waypoints"></canvas>
+          <div id="camera-view" hidden>
+            <img id="camera-image" alt="Simulated aircraft camera looking down at the terrain" hidden>
+            <p id="camera-message">Start a simulation to see the onboard camera.</p>
+            <dl id="camera-readout" hidden>
+              <div><dt>Capture time</dt><dd id="camera-time">—</dd></div>
+              <div id="camera-coverage-row"><dt>Terrain coverage</dt><dd id="camera-coverage">—</dd></div>
+              <div id="camera-reconstructed" hidden><dt>Source</dt><dd>Reconstructed from flight log</dd></div>
+            </dl>
+          </div>
+          <div class="map-overlay"><strong>N</strong><span>↑</span></div>
+          <div class="zoom" aria-label="Map controls">
+            <button id="zoom-in" aria-label="Zoom in">+</button>
+            <button id="zoom-out" aria-label="Zoom out">−</button>
+            <button id="fit" aria-label="Fit map" title="Fit map">⛶</button>
+          </div>
+          <span class="attribution" id="attribution"></span>
+        </div>
+        <div class="playback">
+          <button id="play" disabled>Play</button>
+          <label id="timeline-label"><span class="sr-only">Playback position</span><input id="seek" type="range" min="0" max="0" value="0" disabled></label>
+          <output id="clock">0.0 s</output>
+          <label><span class="sr-only">Playback speed</span><select id="speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
+          <button id="follow" hidden>Go live</button>
+        </div>
+        <div class="legend">
+          <span><i class="planned"></i> Planned route</span>
+          <span><i class="gps"></i> JSBSim · GPS</span>
+          <span><i class="vision"></i> JSBSim · ExternalNav</span>
+          <span><i class="ekf"></i> EKF estimate</span>
+        </div>
+        <section class="telemetry" aria-label="Flight telemetry">
+          <div><span>Clearance</span><strong id="height">—</strong></div>
+          <div><span>Airspeed</span><strong id="airspeed">—</strong></div>
+          <div><span>Bank</span><strong id="bank">—</strong></div>
+          <div><span>Navigation</span><strong id="source">—</strong></div>
+          <div><span>Waypoint</span><strong id="progress">—</strong></div>
+          <div><span>Vision fix age</span><strong id="fix-age">—</strong></div>
+        </section>
+      </div>
+      <aside class="panel">
+        <section class="planner" aria-labelledby="title">
+          <h1 id="title">Plan a flight</h1>
+          <p id="instruction">Click the map to add a waypoint. Drag a pin to move it.</p>
+          <div class="preset-row">
+            <label for="preset">Route preset</label>
+            <select id="preset"><option value="straight">Straight route</option><option value="left">Hard left turns</option><option value="right">Hard right turns</option><option value="custom">Custom route</option></select>
+          </div>
+          <div class="list-header"><h2>Waypoints <span id="count"></span></h2><button class="quiet" id="undo" disabled>Undo</button></div>
+          <ol id="waypoints" aria-label="Waypoints"></ol>
+          <div class="route-actions">
+            <button id="add">Add by coordinate</button>
+            <button id="clear">Clear</button>
+          </div>
+          <form id="run-form">
+            <div class="run-options">
+              <label>Position source<select id="navigation-source"><option value="vision">Vision after GPS init</option><option value="gps-measure">GPS + vision measurement</option><option value="gps">GPS only</option></select></label>
+              <label>Time limit (s)<input id="duration" type="number" min="8" max="180" required></label>
+              <label>Reference imagery<select id="reference-imagery"><option value="">Camera map</option></select></label>
+              <label>Exposure (ms)<input id="exposure" type="number" min="0" step="any" required></label>
+            </div>
+            <button class="primary" id="start" disabled>Start simulation <span aria-hidden="true">↗</span></button>
+            <button class="stop" type="button" id="stop" hidden>Stop simulation</button>
+          </form>
+          <p class="error" id="error" role="alert" hidden></p>
+        </section>
+        <section class="results" aria-labelledby="result-title">
+          <h2 id="result-title">Flight status</h2>
+          <p id="status" role="status">Ready to plan</p>
+          <div id="result-details" hidden>
+            <span id="result-captures"></span>
+            <span id="result-clearance"></span>
+            <div id="result-vision" class="result-vision" hidden>
+              <div><span>Timely fixes</span><strong id="result-fixes">—</strong></div>
+              <div><span>Horizontal RMSE</span><strong id="result-error">—</strong></div>
+              <div><span>Longest fix gap</span><strong id="result-gap">—</strong></div>
+              <div><span>Worker p95</span><strong id="result-worker">—</strong></div>
+            </div>
+            <a id="summary" target="_blank" rel="noopener">Open run summary ↗</a>
+          </div>
+          <button id="edit" hidden>Use this route for a new run</button>
+        </section>
+        <section class="history" aria-labelledby="history-title">
+          <h2 id="history-title">Recent runs</h2>
+          <ul id="history"></ul>
+        </section>
+      </aside>
+    </section>
+    <section class="orbit-workspace" id="orbit-workspace" aria-label="3D replay" hidden>
+      <div class="viewer-header">
+        <div class="tabs" role="group" aria-label="Viewer">
+          <button id="orbit-map">Terrain map</button>
+          <button id="orbit-camera">Onboard camera</button>
+          <button aria-pressed="true" disabled>3D replay</button>
+        </div>
+      </div>
+      <iframe id="orbit-frame" title="3D flight replay"></iframe>
+    </section>
+  </main>
+</body>
+</html>

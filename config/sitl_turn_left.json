@@ -1,0 +1,9 @@
+{
+  "waypoint_ne_m": [
+    -300.0,
+    -200
+  ],
+  "capture_radius_m": 35.0,
+  "startup_timeout_s": 35.0,
+  "vision_switch_after_launch_s": 4.0
+}

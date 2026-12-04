@@ -1,0 +1,16 @@
+{
+  "initial_velocity_ned_mps": [38.0, 18.0, 0.0],
+  "initial_velocity_std_mps": 5.0,
+  "initial_accel_bias_std_mps2": 0.1,
+  "initial_gyro_bias_std_rad_s": 0.01,
+  "gravity_mps2": 9.80665,
+  "accel_noise_density": 0.005,
+  "gyro_noise_density": 0.0002,
+  "accel_bias_walk_density": 0.005,
+  "gyro_bias_walk_density": 0.0002,
+  "vision_position_std_m": 0.8,
+  "vision_attitude_std_rad": 0.015,
+  "innovation_gate": 16.812,
+  "max_imu_gap_s": 0.1,
+  "camera_outages_s": [[2.0, 4.5]]
+}

@@ -1,0 +1,6 @@
+{
+  "vision_delay_ms": 250,
+  "vision_image_width_px": 256,
+  "vision_search_span_m": 700,
+  "vision_match_radius_m": 200
+}

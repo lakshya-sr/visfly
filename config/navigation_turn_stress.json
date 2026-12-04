@@ -1,0 +1,45 @@
+{
+  "waypoints_ne_m": [
+    [
+      27,
+      76
+    ],
+    [
+      85,
+      115
+    ],
+    [
+      153,
+      125
+    ],
+    [
+      210,
+      167
+    ],
+    [
+      239,
+      232
+    ],
+    [
+      240,
+      350
+    ]
+  ],
+  "target_down_m": -110.0,
+  "capture_radius_m": 32.0,
+  "lookahead_m": 65.0,
+  "maximum_fix_age_s": 2.0,
+  "minimum_ground_speed_mps": 20.0,
+  "max_bank_deg": 52.0,
+  "nominal_pitch_deg": 3.5,
+  "max_pitch_offset_deg": 10.0,
+  "course_gain": 1.2,
+  "roll_gain": 1.9,
+  "roll_rate_gain_s": 0.2,
+  "height_gain_rad_per_m": 0.018,
+  "vertical_speed_gain_rad_per_mps": 0.065,
+  "pitch_gain": 1.05,
+  "pitch_rate_gain_s": 0.16,
+  "max_aileron_offset": 0.55,
+  "max_elevator_offset": 0.28
+}

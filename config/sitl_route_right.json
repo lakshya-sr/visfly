@@ -1,0 +1,32 @@
+{
+  "waypoints_ne_m": [
+    [
+      -75,
+      0
+    ],
+    [
+      75,
+      42
+    ],
+    [
+      185,
+      160
+    ],
+    [
+      212,
+      295
+    ],
+    [
+      103,
+      400
+    ],
+    [
+      -80,
+      315
+    ]
+  ],
+  "capture_radius_m": 45,
+  "startup_timeout_s": 35,
+  "vision_switch_after_launch_s": 8,
+  "minimum_clearance_m": 55
+}

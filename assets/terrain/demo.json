@@ -1,0 +1,13 @@
+{
+  "width_px": 768,
+  "height_px": 768,
+  "resolution_m_per_px": 1.0,
+  "pixel_00_ne_m": [383.5, -383.5],
+  "terrain_down_m": 0.0,
+  "geographic_origin": {
+    "datum": "WGS84",
+    "latitude_deg": 37.0,
+    "longitude_deg": -122.0,
+    "ellipsoid_height_m": 0.0
+  }
+}

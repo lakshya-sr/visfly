@@ -1,0 +1,10 @@
+{
+  "width_px": 320,
+  "height_px": 240,
+  "horizontal_fov_deg": 70.0,
+  "mount_rpy_deg": [
+    3,
+    -2,
+    5
+  ]
+}

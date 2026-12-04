@@ -1,0 +1,24 @@
+{
+  "duration_s": 75,
+  "timestep_s": 0.01,
+  "random_seed": 42,
+  "output_dir": "outputs",
+  "update_rates_hz": {
+    "camera": 5
+  },
+  "aircraft": {
+    "model": "c172p",
+    "latitude_deg": 36.9977,
+    "longitude_deg": -122,
+    "altitude_m": 150,
+    "heading_deg": 0,
+    "true_airspeed_mps": 30
+  },
+  "dataset": {
+    "terrain_image": "../outputs/terrain/esri_world_imagery/map.png",
+    "terrain_metadata": "../outputs/terrain/esri_world_imagery/metadata.json",
+    "camera_config": "camera.json",
+    "record_frames": false,
+    "record_video": false
+  }
+}

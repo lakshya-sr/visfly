@@ -1,0 +1,6 @@
+{
+  "initial_camera_rpy_deg": [0.0, 0.0, 25.0],
+  "initial_plane_distance_m": 180.0,
+  "essential_diagnostic": true,
+  "random_seed": 42
+}

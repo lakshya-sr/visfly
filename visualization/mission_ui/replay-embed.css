@@ -1,0 +1,17 @@
+html, body { height: 100%; overflow: hidden; }
+main { display: flex; flex-direction: column; height: 100%; max-width: none; padding: 8px 12px 6px; }
+header { justify-content: flex-start; margin-bottom: 8px; }
+header > div:first-child { display: none; }
+header button, .controls button, .controls select { padding: 5px 9px; }
+.scene { flex: 1; height: auto; min-height: 0; }
+.controls { gap: 8px; padding: 6px 8px; }
+#seek { min-width: 60px; }
+footer { gap: 4px 10px; margin-top: 5px; font-size: 11px; }
+footer > span:not([id]) { display: none; }
+@media (max-width: 560px) {
+  main { padding-inline: 6px; }
+  .hud { inset: 7px auto auto 7px; gap: 3px; }
+  .metric { padding: 3px 6px; }
+  .camera-controls { right: 7px; bottom: 7px; max-width: calc(100% - 14px); }
+  .camera-controls button { padding: 5px 8px; }
+}

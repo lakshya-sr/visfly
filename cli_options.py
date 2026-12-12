@@ -3,18 +3,29 @@
 import argparse
 from itertools import product
 import math
+import os
 from pathlib import Path
+import sys
 
 
 ROOT = Path(__file__).resolve().parent
 CONFIG = ROOT / "config"
 PUNE_MAPS = ROOT / "outputs/terrain/pune_hd"
 RASCAL_PROFILE = CONFIG / "dataset_sitl_rascal.json"
-ARDUPLANE = ROOT / "outputs/tools/arduplane"
+ARDUPLANE = ROOT / "outputs/tools" / ("arduplane.exe" if sys.platform == "win32" else "arduplane")
 DOWNLOADER = ROOT / "outputs/tools/satellite-imagery-downloader"
 IMAGERY = ("esri", "google")
 IMAGERY_PAIRS = tuple(f"{camera}-{reference}" for camera, reference in product(IMAGERY, repeat=2))
 ROUTES = ("straight", "left", "right")
+
+
+def validate_arduplane_binary(path: Path) -> None:
+    if not path.is_file() or (sys.platform != "win32" and not os.access(path, os.X_OK)):
+        raise ValueError(f"ArduPlane executable unavailable at {path}. See SITL setup in README.md.")
+    if sys.platform == "win32":
+        with path.open("rb") as binary:
+            if binary.read(2) != b"MZ":
+                raise ValueError(f"Expected a Windows ArduPlane executable at {path}. See docs/windows.md.")
 
 
 def add_imagery_arguments(parser):
@@ -49,7 +60,7 @@ def add_benchmark_arguments(parser):
     parser.add_argument("--source", choices=("gps", "vision"),
                         help="flight control source (default: GPS with vision measured separately)")
     parser.add_argument("--config", type=Path, help="flight profile (default: Rascal 110 in Pune)")
-    parser.add_argument("--binary", type=Path, help="ArduPlane executable (default: outputs/tools/arduplane)")
+    parser.add_argument("--binary", type=Path, help=f"ArduPlane executable (default: outputs/tools/{ARDUPLANE.name})")
     parser.add_argument("--base-port", type=int, help="base ArduPlane port (default: 5990)")
     parser.add_argument("--plan", type=Path, help="repeat a prior suite's plan.json")
     parser.add_argument("--baseline", type=Path, help="previous benchmark or directory of recorded SITL runs")
@@ -58,7 +69,8 @@ def add_benchmark_arguments(parser):
 
 def add_mission_arguments(parser):
     parser.add_argument("--port", type=int, default=8765, help="HTTP port (default: 8765, 0 chooses a free port)")
-    parser.add_argument("--binary", type=Path, default=ARDUPLANE, help="ArduPlane executable (default: outputs/tools/arduplane)")
+    parser.add_argument("--binary", type=Path, default=ARDUPLANE,
+                        help=f"ArduPlane executable (default: outputs/tools/{ARDUPLANE.name})")
     parser.add_argument("--config", type=Path, default=RASCAL_PROFILE, help="flight profile (default: Rascal 110 in Pune)")
     add_imagery_arguments(parser)
     add_shutter_argument(parser)
@@ -80,7 +92,8 @@ def add_flight_arguments(parser):
     parser.add_argument("--duration", type=float, help="flight time limit in simulated seconds")
     parser.add_argument("--record-camera-preview", action="store_true", help="save timestamped camera JPEGs")
     parser.add_argument("--run-directory", type=Path, help="new directory for this run")
-    parser.add_argument("--binary", type=Path, default=ARDUPLANE, help="ArduPlane executable (default: outputs/tools/arduplane)")
+    parser.add_argument("--binary", type=Path, default=ARDUPLANE,
+                        help=f"ArduPlane executable (default: outputs/tools/{ARDUPLANE.name})")
     parser.add_argument("--config", type=Path, default=RASCAL_PROFILE, help="flight profile (default: Rascal 110 in Pune)")
     parser.add_argument("--vision-config", type=Path, default=CONFIG / "satellite_localization.json", help="localizer settings JSON")
     parser.add_argument("--vision-method", choices=("auto", "sift", "gradient"), default="auto",

@@ -5,14 +5,13 @@ import hashlib
 from itertools import product
 import json
 import logging
-import os
 from pathlib import Path
 import shlex
 import subprocess
 import sys
 from tempfile import mkdtemp
 
-from cli_options import ARDUPLANE, CONFIG, IMAGERY_PAIRS, PUNE_MAPS, RASCAL_PROFILE, ROOT, ROUTES
+from cli_options import ARDUPLANE, CONFIG, IMAGERY_PAIRS, PUNE_MAPS, RASCAL_PROFILE, ROOT, ROUTES, validate_arduplane_binary
 from configuration import finite_number, load_config, read_json_object
 from evaluation.sitl_metrics import score_run
 
@@ -73,8 +72,7 @@ def _plan(args) -> dict:
 
 def _input_hashes(plan) -> dict:
     profile, binary = Path(plan["profile"]), Path(plan["binary"])
-    if not binary.is_file() or not os.access(binary, os.X_OK):
-        raise ValueError(f"ArduPlane executable unavailable at {binary}")
+    validate_arduplane_binary(binary)
     dataset = load_config(profile).dataset
     if dataset is None:
         raise ValueError("the benchmark requires a camera dataset profile")

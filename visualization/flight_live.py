@@ -16,23 +16,44 @@ from visualization.flight_replay import _terrain_corners, write_viewer
 from visualization.telemetry import terrain_id
 
 
+def _find_chromium(browser: str | None) -> str | None:
+    if browser is not None:
+        return shutil.which(browser)
+    if sys.platform != "win32":
+        candidates = ("google-chrome", "chromium", "chromium-browser", "microsoft-edge")
+        return next((found for name in candidates if (found := shutil.which(name))), None)
+
+    for name in ("chrome.exe", "chromium.exe", "msedge.exe"):
+        if executable := shutil.which(name):
+            return executable
+    for relative in ("Google/Chrome/Application/chrome.exe", "Chromium/Application/chrome.exe",
+                     "Microsoft/Edge/Application/msedge.exe"):
+        for variable in ("LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"):
+            if root := os.environ.get(variable):
+                candidate = Path(root) / relative
+                if candidate.is_file():
+                    return str(candidate)
+    return None
+
+
 def open_in_chromium(path: Path, browser: str | None = None) -> None:
     """Open a top-level local file in a desktop browser with live file access."""
     if sys.platform == "linux" and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
         raise ValueError("no desktop display is available; copy the viewer to your desktop and open it in Chrome")
-    candidates = (browser,) if browser else ("google-chrome", "chromium", "chromium-browser", "microsoft-edge")
-    executable = next((found for name in candidates if (found := shutil.which(name))), None)
+    executable = _find_chromium(browser)
     if executable is None:
-        raise ValueError("desktop Chrome or Chromium was not found; specify its executable with --browser")
+        raise ValueError("Chrome, Chromium, or Edge was not found. Specify its executable with --browser.")
     viewer = path.resolve()
     profile = viewer.parent / ".visfly-chromium"
     profile.mkdir(mode=0o700, exist_ok=True)
     log = profile / "browser.log"
     command = [executable, f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check",
                "--new-window", viewer.as_uri()]
+    group = ({"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP}
+             if sys.platform == "win32" else {"start_new_session": True})
     with log.open("ab") as diagnostics:
         process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=diagnostics, stderr=diagnostics,
-                                   start_new_session=True)
+                                   **group)
         try:
             exit_code = process.wait(timeout=1.5)
         except subprocess.TimeoutExpired:

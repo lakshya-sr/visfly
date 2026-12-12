@@ -15,13 +15,14 @@ from pathlib import Path
 import socket
 import signal
 import subprocess
+import sys
 from tempfile import mkdtemp
 from time import perf_counter
 
 import cv2
 import numpy as np
 
-from cli_options import CONFIG as _CONFIG, PUNE_MAPS, add_flight_arguments, imagery_directory
+from cli_options import CONFIG as _CONFIG, PUNE_MAPS, add_flight_arguments, imagery_directory, validate_arduplane_binary
 from configuration import finite_number, load_config, read_json_object
 from evaluation.sitl_metrics import score_run
 from localization.global_position import GlobalPositionConfig, RegionalSatelliteLocalizer, SatelliteLocalizer
@@ -181,7 +182,8 @@ def run(args, mavutil) -> Path:
         parameter_lines.append(f"WP_MAX_RADIUS {max(1, math.floor(mission.capture_radius_m))}\n")
     if args.source == "vision":
         parameter_lines.append(f"VISO_DELAY_MS {realtime.vision_delay_ms}\n")
-    (output / "parameters.parm").write_text("\n".join(parameter_lines))
+    parameters = output / "parameters.parm"
+    parameters.write_text("\n".join(parameter_lines), encoding="utf-8", newline="\n")
     if vision_config is not None:
         (output / "vision_config.json").write_text(json.dumps(asdict(vision_config), indent=2) + "\n")
     if gradient_config is not None:
@@ -203,7 +205,7 @@ def run(args, mavutil) -> Path:
         physics.settimeout(12)
         command = [str(args.binary.resolve()), "--model", "JSON:127.0.0.1", "--home", home,
                    "--rate", str(rate), "--speedup", "1", "--base-port", str(args.base_port),
-                   "--sim-port-out", str(physics.getsockname()[1]), "--defaults", str(output / "parameters.parm")]
+                   "--sim-port-out", str(physics.getsockname()[1]), "--defaults", parameters.name]
         process = subprocess.Popen(command, cwd=output, stdout=console, stderr=subprocess.STDOUT)
         try:
             link = mavutil.mavlink_connection(f"tcp:127.0.0.1:{args.base_port}", source_system=255,
@@ -674,11 +676,12 @@ def fly(args) -> int:
     cv2.setNumThreads(1)
     os.environ["MAVLINK20"] = "1"
     signal.signal(signal.SIGTERM, _stop_simulation)
+    if sys.platform == "win32":
+        signal.signal(signal.SIGBREAK, _stop_simulation)
     try:
         from pymavlink import mavutil
 
-        if not args.binary.is_file() or not os.access(args.binary, os.X_OK):
-            raise ValueError(f"ArduPlane executable unavailable at {args.binary}. See SITL setup in README.md.")
+        validate_arduplane_binary(args.binary)
         if not 1024 <= args.base_port <= 65530:
             raise ValueError("base ArduPlane port must be between 1024 and 65530")
         output = run(args, mavutil)

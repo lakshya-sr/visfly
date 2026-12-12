@@ -18,14 +18,15 @@ from uuid import uuid4
 
 import numpy as np
 
-from cli_options import CONFIG, IMAGERY, PUNE_MAPS, RASCAL_PROFILE, ROOT, ROUTES, add_mission_arguments, imagery_directory
+from cli_options import (CONFIG, IMAGERY, PUNE_MAPS, RASCAL_PROFILE, ROOT, ROUTES,
+                         add_mission_arguments, imagery_directory, validate_arduplane_binary)
 from configuration import CameraEffectsConfig, finite_number, load_config, read_json_object
 from simulation.camera import BodyPose, Camera
 from simulation.camera_effects import capture_camera_frame
 from simulation.terrain import Terrain
 from sitl.camera_preview import encode_preview
 from sitl.route import Mission
-from visualization.flight_replay import _terrain_corners, write_viewer
+from visualization.flight_replay import _terrain_corners, replay_is_current, write_viewer
 from visualization.telemetry import ned_to_enu, pose_sample
 
 
@@ -34,6 +35,35 @@ LEGACY_PROFILE = CONFIG / "dataset_sitl_route.json"
 UI = Path(__file__).parent / "mission_ui"
 RUN_ID = re.compile(r"[0-9a-f]{12}")
 LOG = logging.getLogger(__name__)
+_DNS_LABEL = r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
+
+
+def codespaces_host(port: int) -> str | None:
+    if os.environ.get("CODESPACES") != "true":
+        return None
+    name = os.environ.get("CODESPACE_NAME", "")
+    domain = os.environ.get("GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN", "")
+    if re.fullmatch(_DNS_LABEL, name) and re.fullmatch(rf"(?:{_DNS_LABEL}\.)+{_DNS_LABEL}", domain):
+        return f"{name}-{port}.{domain}"
+    return None
+
+
+def kill_flight(process) -> None:
+    if process.poll() is not None:
+        return
+    if sys.platform == "win32":
+        # Terminate the Python runner and its ArduPlane child together.
+        result = subprocess.run(
+            ["taskkill.exe", "/PID", str(process.pid), "/T", "/F"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        if result.returncode and process.poll() is None:
+            raise OSError(f"Could not stop flight process tree {process.pid} (taskkill exit {result.returncode})")
+    else:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
 
 
 def read_track(path, offset=0):
@@ -120,8 +150,15 @@ class Missions:
     def stop(self):
         self.reap()
         if self.process is not None and not self.stopping:
+            if sys.platform == "win32":
+                try:
+                    self.process.send_signal(signal.CTRL_BREAK_EVENT)
+                except OSError:
+                    # A service or detached host may have no console for Ctrl+Break.
+                    kill_flight(self.process)
+            else:
+                self.process.terminate()
             self.stopping = True
-            self.process.terminate()
 
     def start(self, request):
         if not isinstance(request, dict):
@@ -169,9 +206,11 @@ class Missions:
             command.extend(["--extra-params", str(ROOT / "config/sitl_route.parm")])
         if self.terrain_directory is not None:
             command.extend(["--terrain-directory", str(self.terrain_directory)])
+        group = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if sys.platform == "win32"
+                 else {"start_new_session": True})
         with (self.output / f"{run_id}.log").open("wb") as log:
             self.process = subprocess.Popen(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
-                                            start_new_session=True)
+                                            env={**os.environ, "PYTHONIOENCODING": "utf-8"}, **group)
         self.active = run_id
         return run_id
 
@@ -262,15 +301,22 @@ class Missions:
         if status["state"] == "running":
             raise ValueError("3D replay is available after the flight ends")
         output = directory / "flight_replay.html"
-        if output.is_file():
+        if replay_is_current(output):
             return output
         rows, _ = read_track(directory / "track.jsonl")
         rows = [row for row in rows if row["flight_s"] is not None]
         if not rows:
+            if output.is_file():
+                return output
             raise ValueError("this run contains no airborne track")
-        config = read_json_object(directory / "config.json", "recorded SITL configuration")
-        settings = config["dataset"]
-        terrain = self._terrain_for_recording(settings)
+        try:
+            config = read_json_object(directory / "config.json", "recorded SITL configuration")
+            terrain = self._terrain_for_recording(config["dataset"])
+        except FileNotFoundError:
+            if output.is_file():
+                # A previously exported offline replay can still open without its source map.
+                return output
+            raise
         flight, navigation = [], []
         for row in rows:
             flight.append(pose_sample(row["flight_s"], (*row["ne"], row["down"]),
@@ -297,6 +343,16 @@ class MissionHTTP(HTTPServer):
     def __init__(self, port, missions):
         super().__init__(("127.0.0.1", port), Handler)
         self.missions = missions
+        port = self.server_port
+        self.allowed_origins = {host: {None, f"http://{host}"} for host in (f"127.0.0.1:{port}", f"localhost:{port}")}
+        self.forwarded_url = None
+        if host := codespaces_host(port):
+            self.forwarded_url = f"https://{host}"
+            # The tunnel can preserve the Host or rewrite it to a loopback address.
+            for origins in self.allowed_origins.values():
+                origins.add(self.forwarded_url)
+            self.allowed_origins[host] = {None, self.forwarded_url}
+            self.allowed_origins[f"{host}:443"] = self.allowed_origins[host]
 
     def get_request(self):
         connection, address = super().get_request()
@@ -327,15 +383,13 @@ class Handler(BaseHTTPRequestHandler):
     def json(self, payload, status=200):
         self.response(json.dumps(payload, allow_nan=False).encode(), "application/json", status)
 
-    def local_request(self):
-        port = self.server.server_port
-        host = self.headers.get("Host")
-        origin = self.headers.get("Origin")
-        return host in {f"127.0.0.1:{port}", f"localhost:{port}"} and origin in {None, f"http://{host}"}
+    def allowed_request(self):
+        host = (self.headers.get("Host") or "").lower()
+        return self.headers.get("Origin") in self.server.allowed_origins.get(host, ())
 
     def do_GET(self):
-        if not self.local_request():
-            return self.json({"error": "loopback origin required"}, 403)
+        if not self.allowed_request():
+            return self.json({"error": "unexpected Mission Control host or origin"}, 403)
         url = urlsplit(self.path)
         path = url.path
         missions = self.server.missions
@@ -392,8 +446,8 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"error": "could not read the run"}, 500)
 
     def do_POST(self):
-        if not self.local_request():
-            return self.json({"error": "loopback origin required"}, 403)
+        if not self.allowed_request():
+            return self.json({"error": "unexpected Mission Control host or origin"}, 403)
         missions = self.server.missions
         try:
             size = int(self.headers.get("Content-Length", "0"))
@@ -422,8 +476,7 @@ class Handler(BaseHTTPRequestHandler):
 def serve(args):
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     try:
-        if not args.binary.is_file() or not os.access(args.binary, os.X_OK):
-            raise ValueError("ArduPlane executable is missing. See the SITL setup in README.md.")
+        validate_arduplane_binary(args.binary)
         if not 1024 <= args.base_port <= 65530 or not 0 <= args.port <= 65535:
             raise ValueError("invalid HTTP or SITL port")
         profile = args.config.resolve()
@@ -441,7 +494,8 @@ def serve(args):
         missions = Missions(args.binary, output, args.base_port, profile=profile,
                             terrain_directory=terrain_directory, shutter_ms=args.shutter_ms)
         with MissionHTTP(args.port, missions) as server:
-            LOG.info("Open http://127.0.0.1:%d in your browser", server.server_port)
+            address = server.forwarded_url or f"http://127.0.0.1:{server.server_port}"
+            LOG.info("Open %s in your browser", address)
             try:
                 server.serve_forever()
             except KeyboardInterrupt:
@@ -452,10 +506,7 @@ def serve(args):
                     try:
                         missions.process.wait(timeout=6)
                     except subprocess.TimeoutExpired:
-                        try:
-                            os.killpg(missions.process.pid, signal.SIGKILL)
-                        except ProcessLookupError:
-                            pass
+                        kill_flight(missions.process)
                         missions.process.wait()
                     missions.reap()
     except (OSError, ValueError) as exc:

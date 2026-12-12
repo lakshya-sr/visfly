@@ -125,6 +125,29 @@ def export_replay(dataset: Path, output: Path, *, terrain_image: Path | None = N
     return write_viewer(terrain, payload, output)
 
 
+def _viewer_sources() -> dict[str, str]:
+    return {
+        "TEMPLATE": (_ASSETS / "replay.html").read_text(encoding="utf-8"),
+        "RENDERER": (_ASSETS / "replay.js").read_text(encoding="utf-8"),
+        "SOFTWARE_RENDERER": (_ASSETS / "replay_software.js").read_text(encoding="utf-8"),
+        "LIVE_FEED": (_ASSETS / "live_feed.js").read_text(encoding="utf-8"),
+    }
+
+
+def _viewer_revision(sources: dict[str, str]) -> str:
+    return hashlib.sha256("\0".join(sources.values()).encode("utf-8")).hexdigest()
+
+
+def replay_is_current(path: Path) -> bool:
+    revision = _viewer_revision(_viewer_sources())
+    marker = f'<meta name="visfly-replay-revision" content="{revision}">'.encode("ascii")
+    try:
+        with path.open("rb") as stream:
+            return marker in stream.read(1024)
+    except FileNotFoundError:
+        return False
+
+
 def write_viewer(terrain: Terrain, payload: dict, output: Path) -> Path:
     # A portable replay contains only data and this repository's renderer.
     image = terrain.image
@@ -143,12 +166,13 @@ def write_viewer(terrain: Terrain, payload: dict, output: Path) -> Path:
         raise ValueError("could not encode embedded terrain image")
     encoded = f"data:{mime};base64," + base64.b64encode(texture).decode("ascii")
     data = json.dumps(payload, ensure_ascii=True, allow_nan=False, separators=(",", ":")).replace("<", "\\u003c")
-    template = (_ASSETS / "replay.html").read_text(encoding="utf-8")
-    script = (_ASSETS / "replay.js").read_text(encoding="utf-8")
-    live_reader = (_ASSETS / "live_feed.js").read_text(encoding="utf-8") if payload.get("live") else ""
-    substitutions = {"REPLAY_DATA": data, "TERRAIN_SOURCE": encoded, "RENDERER": script, "LIVE_FEED": live_reader}
-    document = re.sub(r"/\*(REPLAY_DATA|TERRAIN_SOURCE|RENDERER|LIVE_FEED)\*/",
-                      lambda marker: substitutions[marker[1]], template)
+    sources = _viewer_sources()
+    substitutions = {**sources, "REPLAY_DATA": data, "TERRAIN_SOURCE": encoded,
+                     "REPLAY_REVISION": _viewer_revision(sources)}
+    if not payload.get("live"):
+        substitutions["LIVE_FEED"] = ""
+    document = re.sub(r"/\*(REPLAY_DATA|TERRAIN_SOURCE|RENDERER|SOFTWARE_RENDERER|LIVE_FEED|REPLAY_REVISION)\*/",
+                      lambda marker: substitutions[marker[1]], sources["TEMPLATE"])
     with output.open("x", encoding="utf-8") as stream:
         stream.write(document)
     return output

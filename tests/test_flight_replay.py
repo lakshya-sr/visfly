@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 
 from simulation.coordinates import rotation_rpy
-from visualization.flight_replay import export_replay
+from visualization.flight_replay import export_replay, replay_is_current
 
 
 class FlightReplayTests(unittest.TestCase):
@@ -40,7 +40,10 @@ class FlightReplayTests(unittest.TestCase):
             writer.writerow((2, 10, 15, -120, *rotation_rpy(math.pi / 6, 0, 0).ravel()))
 
     def test_embeds_recorded_track_with_north_east_climb_and_right_bank(self):
-        html = export_replay(self.run, self.run / "replay.html").read_text()
+        output = export_replay(self.run, self.run / "replay.html")
+        html = output.read_text()
+        self.assertTrue(replay_is_current(output))
+        self.assertIn("function createSoftwareRenderer", html)
         payload = html.split('<script id="replay-data" type="application/json">')[1].split("</script>")[0]
         data = json.loads(payload)
         self.assertNotIn("<", payload)

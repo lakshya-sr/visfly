@@ -1,8 +1,11 @@
+from contextlib import closing
+from http.client import HTTPConnection
 import json
 import math
 import struct
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Thread
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -10,6 +13,7 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
+from cli_options import validate_arduplane_binary
 from localization.global_position import GlobalPositionEstimate, _ratio_matches, _reciprocal_sift_pairs
 from configuration import CameraEffectsConfig
 from simulation.camera import BodyPose, Camera, CameraFrame
@@ -23,7 +27,7 @@ from sitl.protocol import ServoFrame, attitude_quaternion, sensor_datagram
 from sitl.realtime import pace, resize_observation
 from sitl.route import Mission, RouteProgress, flight_envelope
 from sitl.vision import PoseVelocity, publish_pose
-from visualization.mission import Missions, read_track
+from visualization.mission import MissionHTTP, Missions, read_track
 
 
 class SITLProtocolTests(unittest.TestCase):
@@ -140,7 +144,86 @@ class RealtimeTests(unittest.TestCase):
         np.testing.assert_array_equal(_reciprocal_sift_pairs(frame, reference, 0.75), pairs)
 
 
+class MissionHTTPTests(unittest.TestCase):
+    def start_server(self, environment):
+        self.missions = Mock()
+        self.missions.planner.return_value = {"presets": {}}
+        self.missions.start.return_value = "53e1e82e3433"
+        with patch.dict("visualization.mission.os.environ", environment, clear=True):
+            server = self.enterContext(MissionHTTP(0, self.missions))
+        worker = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
+        worker.start()
+        self.addCleanup(worker.join)
+        self.addCleanup(server.shutdown)
+        self.port = server.server_port
+
+    def request(self, host, origin=None, *, start=False):
+        headers = {"Host": host}
+        if origin is not None:
+            headers["Origin"] = origin
+        with closing(HTTPConnection("127.0.0.1", self.port, timeout=3)) as connection:
+            if start:
+                headers["Content-Type"] = "application/json"
+                connection.request("POST", "/api/runs", "{}", headers)
+            else:
+                connection.request("GET", "/api/planner", headers=headers)
+            with connection.getresponse() as response:
+                return response.status, json.load(response)
+
+    def test_allows_exact_codespaces_route_and_rejects_foreign_post_origins(self):
+        self.start_server({"CODESPACES": "true", "CODESPACE_NAME": "visfly-test",
+                           "GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN": "app.github.dev"})
+        host = f"visfly-test-{self.port}.app.github.dev"
+        origin = f"https://{host}"
+        self.assertEqual(self.request(host), (200, {"presets": {}}))
+        self.assertEqual(self.request(host, origin, start=True)[0], 202)
+        self.assertEqual(self.request(f"localhost:{self.port}", origin, start=True)[0], 202)
+        self.assertEqual(self.request(host, "https://another.example", start=True)[0], 403)
+        self.assertEqual(self.request(host + ".another.example", origin, start=True)[0], 403)
+        self.assertEqual(self.missions.start.call_count, 2)
+
+    def test_regular_launch_keeps_the_loopback_host_policy(self):
+        self.start_server({"CODESPACE_NAME": "visfly-test", "GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN": "app.github.dev"})
+        self.assertEqual(self.request(f"localhost:{self.port}")[0], 200)
+        self.assertEqual(self.request(f"visfly-test-{self.port}.app.github.dev")[0], 403)
+
+
 class MissionTests(unittest.TestCase):
+    def test_windows_rejects_a_linux_arduplane_binary(self):
+        with TemporaryDirectory() as directory, patch("cli_options.sys", SimpleNamespace(platform="win32")):
+            binary = Path(directory) / "arduplane.exe"
+            binary.write_bytes(b"\x7fELF")
+            with self.assertRaisesRegex(ValueError, "Expected a Windows ArduPlane executable"):
+                validate_arduplane_binary(binary)
+            binary.write_bytes(b"MZ")
+            validate_arduplane_binary(binary)
+
+    def test_windows_stop_signals_the_flight_group(self):
+        missions = Missions.__new__(Missions)
+        missions.process = Mock()
+        missions.process.poll.return_value = None
+        missions.stopping = False
+        with (patch("visualization.mission.sys", SimpleNamespace(platform="win32")),
+              patch("visualization.mission.signal.CTRL_BREAK_EVENT", 1, create=True)):
+            missions.stop()
+            missions.stop()
+        missions.process.send_signal.assert_called_once_with(1)
+        missions.process.terminate.assert_not_called()
+        self.assertTrue(missions.stopping)
+
+    def test_windows_stop_kills_the_tree_without_a_console(self):
+        missions = Missions.__new__(Missions)
+        missions.process = Mock(pid=123)
+        missions.process.poll.return_value = None
+        missions.process.send_signal.side_effect = OSError("no console")
+        missions.stopping = False
+        with (patch("visualization.mission.sys", SimpleNamespace(platform="win32")),
+              patch("visualization.mission.signal.CTRL_BREAK_EVENT", 1, create=True),
+              patch("visualization.mission.subprocess.run", return_value=SimpleNamespace(returncode=0)) as run):
+            missions.stop()
+        self.assertEqual(run.call_args.args[0], ["taskkill.exe", "/PID", "123", "/T", "/F"])
+        self.assertTrue(missions.stopping)
+
     def test_camera_reconstruction_preserves_the_recorded_exposure(self):
         with TemporaryDirectory() as directory:
             missions = Missions.__new__(Missions)
@@ -189,7 +272,13 @@ class MissionTests(unittest.TestCase):
                 "waypoints_ne_m": [[0, 0]], "capture_radius_m": 45,
             }})
 
-            self.assertIn('"attribution":"Recorded provider"', missions.replay(run_id).read_text())
+            replay = run / "flight_replay.html"
+            replay.write_text("<html>Replay from an older viewer</html>", encoding="utf-8")
+            regenerated = missions.replay(run_id).read_text()
+            self.assertIn('"attribution":"Recorded provider"', regenerated)
+            self.assertIn("function createSoftwareRenderer", regenerated)
+            image.unlink()
+            self.assertEqual(missions.replay(run_id).read_text(), regenerated)
 
     def test_older_track_exposes_reconstructed_camera_at_the_recorded_pose(self):
         with TemporaryDirectory() as directory:

@@ -1,5 +1,6 @@
 import json
 import subprocess
+from types import SimpleNamespace
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -73,3 +74,20 @@ class LiveTelemetryTests(unittest.TestCase):
             launch.return_value.wait.return_value = 2
             with self.assertRaisesRegex(RuntimeError, "status 2.*browser.log"):
                 open_in_chromium(self.directory / "flight.html")
+
+    def test_windows_launcher_finds_edge_in_program_files(self):
+        viewer = self.directory / "flight viewer.html"
+        edge = self.directory / "Program Files" / "Microsoft/Edge/Application/msedge.exe"
+        edge.parent.mkdir(parents=True)
+        edge.touch()
+        with (patch("visualization.flight_live.sys", SimpleNamespace(platform="win32")),
+              patch("visualization.flight_live.shutil.which", return_value=None),
+              patch.dict("visualization.flight_live.os.environ", {"ProgramFiles": str(edge.parents[3])}, clear=True),
+              patch("visualization.flight_live.subprocess.DETACHED_PROCESS", 8, create=True),
+              patch("visualization.flight_live.subprocess.CREATE_NEW_PROCESS_GROUP", 512, create=True),
+              patch("visualization.flight_live.subprocess.Popen") as launch):
+            launch.return_value.wait.return_value = 0
+            open_in_chromium(viewer)
+        self.assertEqual(launch.call_args.args[0][0], str(edge))
+        self.assertEqual(launch.call_args.args[0][-1], viewer.resolve().as_uri())
+        self.assertEqual(launch.call_args.kwargs["creationflags"], 520)

@@ -111,6 +111,76 @@ function shaderProgram(gl) {
   return program;
 }
 
+function createWebGLRenderer(gl, terrain) {
+  const program = shaderProgram(gl);
+  gl.useProgram(program);
+
+  const locations = {};
+  for (const uniform of ["uViewProjection", "uModel", "uTexture", "uTextured", "uColor"]) {
+    locations[uniform] = gl.getUniformLocation(program, uniform);
+  }
+  const positionLocation = gl.getAttribLocation(program, "aPosition");
+  const uvLocation = gl.getAttribLocation(program, "aUV");
+  gl.enableVertexAttribArray(positionLocation);
+  gl.enableVertexAttribArray(uvLocation);
+  gl.enable(gl.DEPTH_TEST);
+  gl.clearColor(0.074, 0.115, 0.155, 1);
+
+  function fillGeometry(mesh, points, uv, dynamic) {
+    const vertices = points.flatMap((position, i) => [...position, ...(uv[i] || [0, 0])]);
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices), dynamic ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
+    mesh.count = points.length;
+  }
+
+  function geometry(points, uv = []) {
+    const mesh = { buffer: gl.createBuffer() };
+    fillGeometry(mesh, points, uv, false);
+    return mesh;
+  }
+
+  function draw(mesh, type, color, { model = identity, textured = false, start = 0, count = mesh.count } = {}) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer);
+    gl.vertexAttribPointer(positionLocation, 3, gl.FLOAT, false, 20, 0);
+    gl.vertexAttribPointer(uvLocation, 2, gl.FLOAT, false, 20, 12);
+    gl.uniformMatrix4fv(locations.uModel, false, model);
+    gl.uniform4fv(locations.uColor, color);
+    gl.uniform1i(locations.uTextured, textured ? 1 : 0);
+    gl.drawArrays(gl[type], start, count);
+  }
+
+  const texture = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  const textureLimit = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+  let textureImage = terrain;
+  const rasterSize = Math.max(terrain.naturalWidth, terrain.naturalHeight);
+  if (rasterSize > textureLimit) {
+    const scale = textureLimit / rasterSize;
+    textureImage = document.createElement("canvas");
+    textureImage.width = Math.max(1, Math.round(terrain.naturalWidth * scale));
+    textureImage.height = Math.max(1, Math.round(terrain.naturalHeight * scale));
+    const context = textureImage.getContext("2d");
+    context.imageSmoothingQuality = "high";
+    context.drawImage(terrain, 0, 0, textureImage.width, textureImage.height);
+  }
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, textureImage);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  if (gl.getError() !== gl.NO_ERROR) {
+    throw new Error("The terrain could not be loaded as a WebGL texture.");
+  }
+  gl.uniform1i(locations.uTexture, 0);
+  function begin(width, height, matrix) {
+    gl.viewport(0, 0, width, height);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.uniformMatrix4fv(locations.uViewProjection, false, matrix);
+  }
+
+  return { geometry, fillGeometry, draw, begin, dispose: (mesh) => gl.deleteBuffer(mesh.buffer) };
+}
+
 function aircraftParts() {
   // An original high-wing model in forward/right/down body axes, in metres.
   const nose = [3.9, 0, 0.02];
@@ -156,71 +226,23 @@ async function startReplay() {
   const aircraftScale = data.aircraft_model === "Rascal" ? 3 * (9.17 * 0.3048) / 10.9 : 3;
   let route = data.route;
   const nav = route?.samples || [];
-  const canvas = byId("canvas");
+  let canvas = byId("canvas");
   const terrain = byId("terrain");
-  const gl = canvas.getContext("webgl", { alpha: false, antialias: true });
-  if (!gl) throw new Error("WebGL is unavailable. Open this replay in a browser with WebGL support.");
   await terrain.decode();
-  const program = shaderProgram(gl);
-  gl.useProgram(program);
 
-  const locations = {};
-  for (const uniform of ["uViewProjection", "uModel", "uTexture", "uTextured", "uColor"]) {
-    locations[uniform] = gl.getUniformLocation(program, uniform);
+  let renderer;
+  try {
+    const gl = canvas.getContext("webgl", { alpha: false, antialias: true });
+    if (gl) renderer = createWebGLRenderer(gl, terrain);
+  } catch (error) {
+    console.warn("Visfly WebGL setup failed, using the software renderer.", error);
+    const replacement = canvas.cloneNode(false);
+    canvas.replaceWith(replacement);
+    canvas = replacement;
   }
-  const positionLocation = gl.getAttribLocation(program, "aPosition");
-  const uvLocation = gl.getAttribLocation(program, "aUV");
-  gl.enableVertexAttribArray(positionLocation);
-  gl.enableVertexAttribArray(uvLocation);
-  gl.enable(gl.DEPTH_TEST);
-  gl.clearColor(0.074, 0.115, 0.155, 1);
-
-  function fillGeometry(mesh, points, uv, usage) {
-    const vertices = points.flatMap((position, i) => [...position, ...(uv[i] || [0, 0])]);
-    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices), usage);
-    mesh.count = points.length;
-  }
-
-  function geometry(points, uv = []) {
-    const mesh = { buffer: gl.createBuffer() };
-    fillGeometry(mesh, points, uv, gl.STATIC_DRAW);
-    return mesh;
-  }
-
-  function draw(mesh, type, color, { model = identity, textured = false, start = 0, count = mesh.count } = {}) {
-    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer);
-    gl.vertexAttribPointer(positionLocation, 3, gl.FLOAT, false, 20, 0);
-    gl.vertexAttribPointer(uvLocation, 2, gl.FLOAT, false, 20, 12);
-    gl.uniformMatrix4fv(locations.uModel, false, model);
-    gl.uniform4fv(locations.uColor, color);
-    gl.uniform1i(locations.uTextured, textured ? 1 : 0);
-    gl.drawArrays(type, start, count);
-  }
-
-  const texture = gl.createTexture();
-  gl.bindTexture(gl.TEXTURE_2D, texture);
-  const textureLimit = gl.getParameter(gl.MAX_TEXTURE_SIZE);
-  let textureImage = terrain;
-  const rasterSize = Math.max(terrain.naturalWidth, terrain.naturalHeight);
-  if (rasterSize > textureLimit) {
-    const scale = textureLimit / rasterSize;
-    textureImage = document.createElement("canvas");
-    textureImage.width = Math.max(1, Math.round(terrain.naturalWidth * scale));
-    textureImage.height = Math.max(1, Math.round(terrain.naturalHeight * scale));
-    const context = textureImage.getContext("2d");
-    context.imageSmoothingQuality = "high";
-    context.drawImage(terrain, 0, 0, textureImage.width, textureImage.height);
-  }
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, textureImage);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  if (gl.getError() !== gl.NO_ERROR) {
-    throw new Error("The terrain could not be loaded as a WebGL texture.");
-  }
-  gl.uniform1i(locations.uTexture, 0);
+  byId("scene").dataset.renderer = renderer ? "webgl" : "software";
+  const { geometry, fillGeometry, draw, begin, end, dispose } =
+    renderer ?? createSoftwareRenderer(canvas, terrain, data.terrain);
 
   const groundHeight = data.terrain[0][2];
   const [nw, ne, se, sw] = data.terrain;
@@ -232,9 +254,8 @@ async function startReplay() {
   let waypoints = [];
 
   function updateTrails() {
-    const usage = live ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW;
-    fillGeometry(truthTrail, flight.map((sample) => sample[1]), [], usage);
-    fillGeometry(navTrail, nav.map((sample) => sample[1] || [0, 0, 0]), [], usage);
+    fillGeometry(truthTrail, flight.map((sample) => sample[1]), [], live);
+    fillGeometry(navTrail, nav.map((sample) => sample[1] || [0, 0, 0]), [], live);
     ranges.length = 0;
     // Separate strips at unavailable estimates so the trace cannot bridge a gap.
     for (let i = 0; i < nav.length; i++) {
@@ -248,7 +269,7 @@ async function startReplay() {
   function updateWaypoints() {
     for (const waypoint of waypoints) {
       waypoint.marker.remove();
-      gl.deleteBuffer(waypoint.mesh.buffer);
+      dispose?.(waypoint.mesh);
     }
     waypoints = (route?.waypoints || []).map((point, index) => {
       const center = add(point, [0, 0, 2]);
@@ -328,7 +349,8 @@ async function startReplay() {
   let panMode = false;
 
   function render() {
-    const density = Math.min(window.devicePixelRatio || 1, 2);
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    const density = renderer ? pixelRatio : Math.min(pixelRatio, 1000 / Math.max(canvas.clientWidth, canvas.clientHeight, 1));
     const width = Math.max(1, Math.round(canvas.clientWidth * density));
     const height = Math.max(1, Math.round(canvas.clientHeight * density));
     if (canvas.width !== width || canvas.height !== height) {
@@ -362,10 +384,8 @@ async function startReplay() {
     const angle = String(Math.round(currentElevation));
     tiltInput.value = angle;
     tiltValue.textContent = angle + "°";
-    gl.viewport(0, 0, width, height);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.uniformMatrix4fv(locations.uViewProjection, false, matrix);
-    draw(ground, gl.TRIANGLES, [0.89, 0.92, 0.95, 1], { textured: true });
+    begin(width, height, matrix);
+    draw(ground, "TRIANGLES", [0.89, 0.92, 0.95, 1], { textured: true });
 
     const navIndex = latestIndex(nav, time);
     const update = nav[navIndex];
@@ -373,7 +393,7 @@ async function startReplay() {
       const target = update ? update[3] : 0;
       const state = index === target ? "active" : index < target ? "reached" : "next";
       const color = state === "active" ? gold : state === "reached" ? cyan : white;
-      draw(waypoint.mesh, gl.LINE_LOOP, color);
+      draw(waypoint.mesh, "LINE_LOOP", color);
       const [x, y, , w] = transform(matrix, [...waypoint.center, 1]);
       waypoint.marker.hidden = w <= 0 || Math.abs(x) > w || Math.abs(y) > w;
       waypoint.marker.style.left = String(50 + 50 * x / w) + "%";
@@ -381,20 +401,21 @@ async function startReplay() {
       waypoint.marker.dataset.state = state;
     }
 
-    if (byId("truth").checked) draw(truthTrail, gl.LINE_STRIP, gold, { count: tick + 1 });
+    if (byId("truth").checked) draw(truthTrail, "LINE_STRIP", gold, { count: tick + 1 });
     if (byId("fused").checked) {
       for (const [start, end] of ranges) {
         if (start > navIndex) break;
-        draw(navTrail, gl.LINE_STRIP, cyan, { start, count: Math.min(end, navIndex + 1) - start });
+        draw(navTrail, "LINE_STRIP", cyan, { start, count: Math.min(end, navIndex + 1) - start });
       }
-      if (update?.[1]) draw(navTrail, gl.POINTS, cyan, { start: navIndex, count: 1 });
+      if (update?.[1]) draw(navTrail, "POINTS", cyan, { start: navIndex, count: 1 });
     }
 
     if (axes) {
       const model = new Float32Array([...scale(axes[0], aircraftScale), 0, ...scale(axes[1], aircraftScale), 0,
         ...scale(axes[2], aircraftScale), 0, ...position, 1]);
-      for (const [color, mesh] of airframe) draw(mesh, gl.TRIANGLES, color, { model });
+      for (const [color, mesh] of airframe) draw(mesh, "TRIANGLES", color, { model });
     }
+    end?.();
 
     byId("height").textContent = axes ? (position[2] - groundHeight).toFixed(1) + " m" : "—";
     if (route) {

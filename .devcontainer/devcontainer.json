@@ -1,0 +1,16 @@
+{
+  "name": "Visfly",
+  "image": "mcr.microsoft.com/devcontainers/python:3.13-bookworm",
+  "postCreateCommand": "bash .devcontainer/setup.sh",
+  "waitFor": "postCreateCommand",
+  "forwardPorts": [8765],
+  "portsAttributes": {
+    "8765": {
+      "label": "Visfly Mission Control",
+      "onAutoForward": "notify"
+    }
+  },
+  "otherPortsAttributes": {
+    "onAutoForward": "ignore"
+  }
+}

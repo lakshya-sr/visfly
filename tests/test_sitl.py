@@ -297,7 +297,7 @@ class MissionTests(unittest.TestCase):
             missions = Missions.__new__(Missions)
             missions.output = root
             missions.terrain_path = root / "map.png"
-            missions.terrain_sidecar = root / "metadata.json"
+            missions.terrain_sidecar = (root / "metadata.json").resolve()
             missions.terrain = Terrain(np.full((240, 240, 3), 96, np.uint8), 1, (119.5, -119.5), 0, 0, None)
             missions.status = Mock(return_value={"state": "complete"})
 

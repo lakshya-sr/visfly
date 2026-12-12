@@ -1,0 +1,20 @@
+name: Codespaces Linux
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  devcontainer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Run smoke checks and tests in the Codespaces container
+        uses: devcontainers/ci@513af61f4de4f75d37e4438f184ba4358f0fc1ca # v0.3
+        with:
+          push: never
+          runCmd: bash .devcontainer/smoke-test.sh && .venv/bin/python -m unittest discover -q

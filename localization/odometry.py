@@ -99,6 +99,28 @@ def _track(previous: np.ndarray, current: np.ndarray, points: np.ndarray, valid:
     return old[keep], new[keep]
 
 
+def _refine_homography(previous, previous_mask, current, current_mask, source, homography, config):
+    """Align planar patches before retracking to correct bias from scale and perspective changes."""
+    size = current.shape[::-1]
+    predicted = cv2.perspectiveTransform(source.reshape(-1, 1, 2), homography)
+    xy = predicted.reshape(-1, 2)
+    predicted = predicted[
+        np.isfinite(xy).all(axis=1) & (xy >= 0).all(axis=1) & (xy <= np.asarray(size) - 1).all(axis=1)
+    ]
+    min_support = max(config.min_tracks, len(source) * config.min_inlier_fraction)
+    if len(predicted) < min_support:
+        return None
+    aligned = cv2.warpPerspective(previous, homography, size)
+    overlap = cv2.warpPerspective(previous_mask, homography, size, flags=cv2.INTER_NEAREST) != 0
+    before, after = _track(aligned, current, predicted, current_mask & overlap, config.forward_backward_limit_px)
+    if len(before) < min_support:
+        return None
+    correction, inliers = cv2.findHomography(before, after, cv2.RANSAC, config.ransac_threshold_px)
+    if correction is None or inliers is None or np.count_nonzero(inliers) < min_support:
+        return None
+    return correction @ homography
+
+
 def _rays(pixels: np.ndarray, inverse_intrinsics: np.ndarray) -> np.ndarray:
     return np.column_stack((pixels, np.ones(len(pixels)))) @ inverse_intrinsics.T
 
@@ -181,7 +203,7 @@ class VisualOdometry:
         self._initial_distance = config.initial_plane_distance_m if config.initial_plane_distance_m is not None else 1.0
         self._rotation = rotation_rpy(*map(math.radians, config.initial_camera_rpy_deg)) @ NADIR_CAMERA_TO_FRD
         self._position = np.zeros(3)
-        self._reference: tuple[np.ndarray, np.ndarray, np.ndarray, int] | None = None
+        self._reference: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, int] | None = None
         self._last: tuple[int, float] | None = None
 
     def update(self, observation: "CameraObservation") -> OdometryEstimate:
@@ -202,18 +224,19 @@ class VisualOdometry:
         if not mask.any():
             return estimate("no_valid_image_region")
         if self._reference is not None:
-            previous, old_features, old_intrinsics, reference_tick = self._reference
+            previous, previous_mask, old_features, old_intrinsics, reference_tick = self._reference
             diagnostics["reference_tick"] = reference_tick
             if previous.shape != gray.shape or not np.array_equal(old_intrinsics, intrinsics):
                 return estimate("camera_geometry_changed")
 
         try:
+            feature_mask = mask.astype(np.uint8)
             features = cv2.goodFeaturesToTrack(gray, self.config.max_features, self.config.quality_level,
-                                               self.config.min_feature_distance_px, mask=mask.astype(np.uint8))
+                                               self.config.min_feature_distance_px, mask=feature_mask)
             diagnostics["detected_features"] = len(features) if features is not None else 0
             if features is None or len(features) < self.config.min_tracks:
                 return estimate("insufficient_features")
-            reference = gray.copy(), features, intrinsics.copy(), tick
+            reference = gray.copy(), feature_mask, features, intrinsics.copy(), tick
             if self._reference is None:
                 if self._rotation[2, 2] <= 1e-9:
                     return estimate("startup_camera_not_downward")
@@ -243,8 +266,10 @@ class VisualOdometry:
             # Hold the pose and keep the reference so small consecutive motions can accumulate.
             return estimate("stationary", True)
 
+        inlier_source, inlier_target = source[keep], target[keep]
+        normal = self._rotation[2]
         try:
-            rotation, translation, residuals = plane_motion(homography, intrinsics, self._rotation[2], source[keep], target[keep])
+            rotation, translation, residuals = plane_motion(homography, intrinsics, normal, inlier_source, inlier_target)
         except (np.linalg.LinAlgError, ValueError) as exc:
             diagnostics["error"] = str(exc)
             return estimate("invalid_plane_pose")
@@ -258,8 +283,31 @@ class VisualOdometry:
         distance = self._initial_distance - self._position[2]
         new_rotation = self._rotation @ rotation.T
         new_position = self._position - new_rotation @ (translation * distance)
-        if not np.isfinite(new_position).all() or self._initial_distance - new_position[2] <= 0:
+        if not np.isfinite(new_position).all() or new_position[2] >= self._initial_distance:
             return estimate("invalid_plane_distance")
+
+        diagnostics["homography_refined"] = False
+        try:
+            refined = _refine_homography(previous, previous_mask, gray, mask, inlier_source, homography, self.config)
+            if refined is not None:
+                refined_rotation, refined_translation, refined_residuals = plane_motion(
+                    refined, intrinsics, normal, inlier_source, inlier_target,
+                )
+                min_depth = max(self.config.min_tracks, count * self.config.min_inlier_fraction)
+                if len(refined_residuals) >= min_depth:
+                    refined_error = float(np.median(refined_residuals))
+                    candidate_rotation = self._rotation @ refined_rotation.T
+                    candidate_position = self._position - candidate_rotation @ (refined_translation * distance)
+                    if (refined_error <= self.config.reprojection_limit_px and np.isfinite(candidate_position).all()
+                            and candidate_position[2] < self._initial_distance):
+                        new_rotation, new_position = candidate_rotation, candidate_position
+                        translation = refined_translation
+                        diagnostics["plane_positive_depth"] = len(refined_residuals)
+                        diagnostics["median_reprojection_error_px"] = refined_error
+                        diagnostics["homography_refined"] = True
+        except (cv2.error, np.linalg.LinAlgError, ValueError) as exc:
+            diagnostics["homography_refinement_error"] = str(exc)
+
         if self.config.essential_diagnostic:
             diagnostics.update(_essential_diagnostic(
                 source, target, intrinsics, self.config.ransac_threshold_px, translation, self.config.min_tracks,

@@ -107,6 +107,16 @@ class VisualOdometryTests(unittest.TestCase):
         np.testing.assert_allclose(descended.position_ned, (0, 0, 4), atol=0.08)
         np.testing.assert_allclose(translated.position_ned, (0, 2.16, 4), atol=0.08)
 
+    def test_descent_does_not_introduce_lateral_drift_at_larger_scale_change(self):
+        estimator = VisualOdometry(self.metric)
+        estimator.update(self.observation(0))
+        descended = estimator.update(self.observation(1, distance=35))
+        translated = estimator.update(self.observation(2, distance=35, east=2.1))
+
+        self.assertTrue(descended.valid and translated.valid)
+        np.testing.assert_allclose(descended.position_ned, (0, 0, 5), atol=0.08)
+        np.testing.assert_allclose(translated.position_ned, (0, 2.1, 5), atol=0.08)
+
     def test_failed_frames_are_explicit_and_recovery_uses_last_accepted_frame(self):
         estimator = VisualOdometry(self.metric)
         self.assertTrue(estimator.update(self.observation(0)).valid)

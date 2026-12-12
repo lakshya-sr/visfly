@@ -219,6 +219,18 @@ def read_json_object(path: Path, description: str) -> dict:
     return values
 
 
+def _path_setting(value: object, name: str) -> Path:
+    if not isinstance(value, str) or not value.strip() or "\0" in value:
+        raise ValueError(f"'{name}' must be a non-blank path without null characters")
+    try:
+        # Filesystem encoders can accept lone surrogates that are invalid Unicode paths in JSON.
+        value.encode("utf-8")
+        os.fsencode(value)
+    except UnicodeEncodeError as exc:
+        raise ValueError(f"'{name}' contains characters unsupported by the filesystem") from exc
+    return Path(value)
+
+
 def _dataset_config(values: object, directory: Path) -> DatasetConfig:
     if not isinstance(values, dict):
         raise ValueError("'dataset' must be a JSON object")
@@ -227,16 +239,7 @@ def _dataset_config(values: object, directory: Path) -> DatasetConfig:
         raise ValueError(f"missing dataset settings: {', '.join(sorted(missing))}")
     if unknown := values.keys() - set(inputs) - {"record_frames", "record_video", "imperfections", "imu"}:
         raise ValueError(f"unknown dataset settings: {', '.join(sorted(unknown))}")
-    paths = []
-    for key in inputs:
-        value = values[key]
-        if not isinstance(value, str) or not value.strip() or "\0" in value:
-            raise ValueError(f"'dataset.{key}' must be a non-blank path without null characters")
-        try:
-            os.fsencode(value)
-        except UnicodeEncodeError as exc:
-            raise ValueError(f"'dataset.{key}' contains characters unsupported by the filesystem") from exc
-        paths.append(directory / value)
+    paths = [directory / _path_setting(values[key], f"dataset.{key}") for key in inputs]
     frames = values.get("record_frames", True)
     video = values.get("record_video", False)
     if type(frames) is not bool or type(video) is not bool:
@@ -278,13 +281,7 @@ def load_config(path: Path, *, output_base: Path | None = None) -> SimulationCon
     if type(seed) is not int or seed < 0:
         raise ValueError("'random_seed' must be a non-negative integer")
 
-    output = values["output_dir"]
-    if not isinstance(output, str) or not output.strip() or "\0" in output:
-        raise ValueError("'output_dir' must be a non-blank path without null characters")
-    try:
-        os.fsencode(output)
-    except UnicodeEncodeError as exc:
-        raise ValueError("'output_dir' contains characters unsupported by the filesystem") from exc
+    output = _path_setting(values["output_dir"], "output_dir")
 
     aircraft = _aircraft_config(values["aircraft"]) if "aircraft" in values else None
     if aircraft is not None and aircraft.aileron_schedule:

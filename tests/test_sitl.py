@@ -291,9 +291,9 @@ class MissionTests(unittest.TestCase):
             (run / "config.json").write_text(json.dumps({"dataset": settings, "timestep_s": 0.01, "random_seed": 42}))
             (root / "camera.json").write_text(json.dumps({"width_px": 32, "height_px": 24, "horizontal_fov_deg": 70}))
             pose = {"t": 22.5, "flight_s": 1.5, "ne": [0, 0], "down": -100, "basis": list(np.eye(3).ravel())}
-            original = json.dumps(pose) + "\n"
+            original = (json.dumps(pose) + "\r\n").encode("utf-8")
             track = run / "track.jsonl"
-            track.write_text(original)
+            track.write_bytes(original)
             missions = Missions.__new__(Missions)
             missions.output = root
             missions.terrain_path = root / "map.png"
@@ -308,7 +308,7 @@ class MissionTests(unittest.TestCase):
             pixels = cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
             self.assertEqual(pixels.shape, (24, 32, 3))
             np.testing.assert_allclose(pixels, 96, atol=1)
-            self.assertEqual(track.read_text(), original)
+            self.assertEqual(track.read_bytes(), original)
 
     def test_camera_preview_preserves_sample_tick_coverage_and_dimensions(self):
         with TemporaryDirectory() as directory:

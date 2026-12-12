@@ -17,7 +17,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 
 class QuickstartTests(unittest.TestCase):
     def setUp(self):
-        root = Path(self.enterContext(TemporaryDirectory()))
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
         self.directory = root / "runs"
         self.checkout = root / "visfly"
         for name in ("visfly", "simulation", "visualization", "assets/jsbsim"):
@@ -94,7 +94,7 @@ class QuickstartTests(unittest.TestCase):
         result = self.run_demo(with_map=False)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("Missing terrain", result.stderr)
-        self.assertIn("pune_hd/esri", result.stderr)
+        self.assertIn(str(Path("pune_hd") / "esri"), result.stderr)
         self.assertIn("visfly fetch-map --help", result.stderr)
         self.assertFalse(self.directory.exists())
 

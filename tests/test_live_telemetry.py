@@ -62,10 +62,11 @@ class LiveTelemetryTests(unittest.TestCase):
             open_in_chromium(viewer, "test-browser")
         which.assert_called_once_with("test-browser")
         command = launch.call_args.args[0]
+        profile = viewer.resolve().parent / ".visfly-chromium"
         self.assertEqual(command[0], "/bin/test-browser")
         self.assertEqual(command[-1], viewer.resolve().as_uri())
-        self.assertIn(f"--user-data-dir={self.directory / '.visfly-chromium'}", command)
-        self.assertTrue((self.directory / ".visfly-chromium" / "browser.log").is_file())
+        self.assertIn(f"--user-data-dir={profile}", command)
+        self.assertTrue((profile / "browser.log").is_file())
 
     def test_desktop_launcher_reports_an_early_browser_exit(self):
         with (patch("visualization.flight_live.shutil.which", return_value="/bin/test-browser"),

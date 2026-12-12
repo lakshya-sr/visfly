@@ -132,7 +132,7 @@ class SitlBenchmarkTests(unittest.TestCase):
         row = {"route": "straight", "pairing": "esri-google", "source": "gps", "shutter_ms": 0,
                "result": "complete", "run": "runs/example", "horizontal_rmse_m": 2.5}
         sitl_benchmark._write_results(self.directory, [row], baselines)
-        self.assertEqual(row["baseline_run"], str(archived))
+        self.assertEqual(row["baseline_run"], str(archived.resolve()))
         self.assertEqual(row["delta_horizontal_rmse_m"], 2.5)
 
     def test_flight_result_preserves_completion_and_handoff_failures(self):

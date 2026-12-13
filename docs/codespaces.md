@@ -12,7 +12,7 @@ python -m visfly mission
 
 Open **Visfly Mission Control** on port **8765** in the **Ports** tab, or use the HTTPS address printed by the app. Keep port visibility **Private**. Choose a route and select **Start simulation**. The camera feed and 3D replay render in your local browser. [GitHub Codespaces port forwarding](https://docs.github.com/en/codespaces/developing-in-a-codespace/forwarding-ports-in-your-codespace)
 
-Imagery is downloaded on demand. Run `bash .devcontainer/smoke-test.sh` after setup to check the bundled flight, the ArduPlane executable, and the Mission Control endpoint before downloading imagery. The [Codespaces Linux workflow](../.github/workflows/codespaces.yml) runs these checks and the test suite in the dev container.
+Imagery is downloaded on demand. Run `bash .devcontainer/smoke-test.sh` after setup to check the bundled flight and run a Rascal mission with a camera frame and 3D replay. It uses bundled terrain and takes about a minute. The [Codespaces Linux workflow](../.github/workflows/codespaces.yml) runs these checks and the test suite in the dev container.
 
 To run the benchmark suite, fetch both imagery providers and run `python -m visfly benchmark`.
 

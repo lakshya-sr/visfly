@@ -148,7 +148,7 @@ def main(argv=None, *, prog: str = "python -m visfly") -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     try:
         if args.command == "mission":
-            from visualization.mission import serve
+            from control.server import serve
 
             return serve(args)
         if args.command == "fly":

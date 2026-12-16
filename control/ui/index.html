@@ -5,12 +5,23 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Mission Control · Visfly</title>
   <link rel="stylesheet" href="/style.css">
+  <script defer src="/playback.js"></script>
   <script defer src="/app.js"></script>
+  <script defer src="/dashboard.js"></script>
 </head>
 <body>
   <header class="topbar">
     <div class="wordmark"><span class="mark" aria-hidden="true">↗</span> VISFLY <span class="separator"></span> <strong>Mission Control</strong></div>
-    <div class="connection"><span></span> Local SITL <b id="aircraft-model"></b></div>
+    <nav class="tabs dashboard-nav" aria-label="Dashboard">
+      <button type="button" data-page="mission" aria-pressed="true">Mission</button>
+      <button type="button" data-page="workflows" aria-pressed="false">Workflows</button>
+      <button type="button" data-page="configuration" aria-pressed="false">Configuration</button>
+      <button type="button" data-page="artifacts" aria-pressed="false">Outputs</button>
+    </nav>
+    <div class="topbar-actions">
+      <button id="new-flight" type="button" disabled>New flight</button>
+      <div class="connection"><span></span> Simulation <b id="aircraft-model"></b></div>
+    </div>
   </header>
   <main>
     <section class="workspace" id="workspace" aria-label="Mission workspace">
@@ -44,9 +55,9 @@
         </div>
         <div class="playback">
           <button id="play" disabled>Play</button>
-          <label id="timeline-label"><span class="sr-only">Playback position</span><input id="seek" type="range" min="0" max="0" value="0" disabled></label>
+          <label id="timeline-label"><span class="sr-only">Playback time</span><input id="seek" type="range" min="0" max="0" value="0" step="any" disabled></label>
           <output id="clock">0.0 s</output>
-          <label><span class="sr-only">Playback speed</span><select id="speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
+          <label><span class="sr-only">Playback speed</span><select id="speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
           <button id="follow" hidden>Go live</button>
         </div>
         <div class="legend">
@@ -89,6 +100,7 @@
             <button class="stop" type="button" id="stop" hidden>Stop simulation</button>
           </form>
           <p class="error" id="error" role="alert" hidden></p>
+          <button class="quiet" id="mission-setup" type="button">Mission setup</button>
         </section>
         <section class="results" aria-labelledby="result-title">
           <h2 id="result-title">Flight status</h2>
@@ -122,6 +134,55 @@
       </div>
       <iframe id="orbit-frame" title="3D flight replay"></iframe>
     </section>
+    <section class="dashboard-page" id="page-workflows" hidden aria-labelledby="workflow-title">
+      <div class="dashboard-heading"><h1 id="workflow-title">Workflows</h1><p>Run existing simulations, datasets, and evaluations.</p></div>
+      <div class="dashboard-grid">
+        <section class="panel dashboard-card" aria-label="Workflow settings">
+          <form id="workflow-form">
+            <label>Workflow<select id="workflow"></select></label>
+            <p class="workflow-description" id="workflow-description" hidden></p>
+            <div id="workflow-fields" class="workflow-fields"></div>
+            <datalist id="workflow-paths"></datalist>
+            <button class="primary" id="workflow-run" disabled>Run workflow</button>
+          </form>
+          <section class="imagery-controls" aria-labelledby="imagery-title">
+            <h2 id="imagery-title">Mission setup</h2>
+            <p id="imagery-status"></p>
+            <form id="imagery-form">
+              <label>Flight profile<input id="mission-profile" list="mission-profiles" placeholder="Profile supplied at launch"></label>
+              <datalist id="mission-profiles"></datalist>
+              <label>Camera terrain<select id="imagery-provider"></select></label>
+              <label id="mission-terrain-field" hidden>Terrain directory<input id="mission-terrain" placeholder="outputs/terrain/my-map"></label>
+              <button type="submit">Apply and open planner</button>
+            </form>
+          </section>
+        </section>
+        <section class="panel dashboard-card" aria-labelledby="log-title">
+          <div class="dashboard-row"><h2 id="log-title">Workflow output</h2><span id="workflow-status" role="status">Ready</span></div>
+          <pre class="workflow-log" id="workflow-log" tabindex="0" aria-label="Workflow log"></pre>
+          <button id="workflow-stop" type="button" hidden>Stop workflow</button>
+        </section>
+      </div>
+    </section>
+    <section class="dashboard-page" id="page-configuration" hidden aria-labelledby="config-title">
+      <div class="dashboard-heading"><h1 id="config-title">Configuration</h1><p>Open a preset, edit its settings, and save a copy for your next workflow.</p></div>
+      <form id="config-form" class="panel dashboard-card">
+        <div class="dashboard-grid config-fields">
+          <label>Preset<select id="config-file"></select></label>
+          <label>New file name<input id="config-name" required maxlength="96" placeholder="my-camera.json"></label>
+        </div>
+        <label>File contents<textarea id="config-content" rows="18" required spellcheck="false" wrap="off"></textarea></label>
+        <div class="dashboard-row"><button type="submit" id="config-save" disabled>Save configuration copy</button><span id="config-status" role="status"></span></div>
+      </form>
+    </section>
+    <section class="dashboard-page" id="page-artifacts" hidden aria-labelledby="output-title">
+      <div class="dashboard-heading"><h1 id="output-title">Outputs</h1><p>Browse and download recorded runs, plots, logs, and replay files.</p></div>
+      <section class="panel dashboard-card" aria-label="Output files">
+        <div class="dashboard-row"><strong id="artifact-path">outputs</strong><div><button id="artifact-up" type="button" disabled>Up</button> <button id="artifact-refresh" type="button">Refresh</button></div></div>
+        <ul id="artifacts" class="artifact-list"></ul>
+      </section>
+    </section>
+    <p id="dashboard-error" class="dashboard-error" role="alert" hidden></p>
   </main>
 </body>
 </html>

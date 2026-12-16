@@ -4,6 +4,7 @@ import argparse
 from contextlib import ExitStack
 import importlib.util
 import json
+import logging
 import math
 from pathlib import Path
 from queue import LifoQueue
@@ -18,6 +19,7 @@ from simulation.coordinates import LocalNEDFrame
 
 _MAX_LATITUDE = 85.05112878
 _DOWNLOAD_CONNECTIONS = 6
+LOG = logging.getLogger(__name__)
 
 
 def reproject_crop(
@@ -64,6 +66,7 @@ def _download(checkout: Path, settings: dict) -> tuple[np.ndarray, tuple[int, in
     if not 0 < right - left < 32767 or not 0 < bottom - top < 32767:
         raise ValueError("Web Mercator crop dimensions must lie between 1 and 32766 pixels")
     expected_tiles = (right // tile_size - left // tile_size + 1) * (bottom // tile_size - top // tile_size + 1)
+    LOG.info("Downloading %d %s satellite tiles at zoom %d", expected_tiles, settings.get("provider", "configured"), zoom)
     failures, loaded = [], []
     connections = LifoQueue()
 
@@ -83,7 +86,7 @@ def _download(checkout: Path, settings: dict) -> tuple[np.ndarray, tuple[int, in
             connections.put(session)
         loaded.append(url)
         if expected_tiles >= 500 and len(loaded) % 500 == 0:
-            print(f"Downloaded {len(loaded)}/{expected_tiles} satellite tiles", flush=True)
+            LOG.info("Downloaded %d/%d satellite tiles", len(loaded), expected_tiles)
         return image
 
     downloader.download_tile = checked_tile
@@ -107,9 +110,9 @@ def _download(checkout: Path, settings: dict) -> tuple[np.ndarray, tuple[int, in
     return crop, (left, top), zoom_scale * tile_size, expected_tiles
 
 
-def import_satellite(config_path: Path, downloader: Path, output_dir: Path,
-                     *, provider: str | None = None) -> None:
-    settings = read_json_object(config_path, "satellite import configuration")
+def prepare_satellite_settings(settings: dict, provider: str | None) -> tuple[dict, dict]:
+    """Validate the import settings and describe the output raster before downloading."""
+    settings = settings.copy()
     providers = settings.pop("providers", None)
     if providers is not None:
         if not isinstance(providers, dict) or provider not in providers or not isinstance(providers[provider], dict):
@@ -151,8 +154,6 @@ def import_satellite(config_path: Path, downloader: Path, output_dir: Path,
     except (KeyError, TypeError, AttributeError) as exc:
         raise ValueError(f"invalid satellite import setting: {exc}") from exc
 
-    if output_dir.exists():
-        raise ValueError(f"terrain output directory already exists: {output_dir}")
     metadata = {
         "width_px": width, "height_px": height, "resolution_m_per_px": resolution,
         "pixel_00_ne_m": [(height - 1) * resolution / 2, -(width - 1) * resolution / 2],
@@ -160,7 +161,17 @@ def import_satellite(config_path: Path, downloader: Path, output_dir: Path,
     }
     if provider is not None:
         metadata["provider"] = provider
+    return settings, metadata
+
+
+def import_satellite(config_path: Path, downloader: Path, output_dir: Path,
+                     *, provider: str | None = None) -> None:
+    settings, metadata = prepare_satellite_settings(read_json_object(config_path, "satellite import configuration"), provider)
+    if output_dir.exists():
+        raise ValueError(f"terrain output directory already exists: {output_dir}")
     crop, corner, world_px, tile_count = _download(downloader, settings)
+    LOG.info("Reprojecting terrain to %d × %d pixels at %.3g m/px",
+             metadata["width_px"], metadata["height_px"], metadata["resolution_m_per_px"])
     image = reproject_crop(crop, corner, world_px, metadata)
     ok, png = cv2.imencode(".png", image)
     if not ok:
@@ -181,7 +192,7 @@ def import_satellite(config_path: Path, downloader: Path, output_dir: Path,
         if output_dir.exists():
             raise ValueError(f"terrain output directory already exists: {output_dir}")
         staging.rename(output_dir)
-    print(f"Prepared {width}×{height} terrain from {tile_count} satellite tiles in {output_dir}")
+    print(f"Prepared {metadata['width_px']}×{metadata['height_px']} terrain from {tile_count} satellite tiles in {output_dir}")
 
 
 def main() -> int:
@@ -191,6 +202,7 @@ def main() -> int:
     parser.add_argument("--output-dir", required=True, type=Path)
     parser.add_argument("--provider", choices=("esri", "google"), help="provider to import from a shared settings file")
     args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     try:
         import_satellite(args.config, args.downloader, args.output_dir, provider=args.provider)
     except (OSError, ValueError, ImportError, cv2.error) as exc:

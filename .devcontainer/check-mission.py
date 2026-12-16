@@ -71,6 +71,7 @@ def check_flight(port):
     replay = request(port, f"{run}/replay?embedded=1")
     assert b"function createSoftwareRenderer" in replay and b'href="/replay-embed.css"' in replay
     print("Mission Control completed the straight route and served a camera image and embedded replay.")
+    return started["id"]
 
 
 def main():
@@ -87,12 +88,12 @@ def main():
         environment = {**os.environ, "CODESPACES": "true", "CODESPACE_NAME": "visfly-ci",
                        "GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN": "app.github.dev"}
         log = workspace / "mission.log"
-        command = [sys.executable, "-m", "visfly", "mission", "--port", "0", "--base-port", "16350",
+        command = [sys.executable, "-m", "control", "--port", "0", "--base-port", "16350",
                    "--terrain-directory", str(workspace), "--output-dir", str(output)]
         with (log.open("wb") as stream,
               subprocess.Popen(command, stdout=stream, stderr=subprocess.STDOUT, env=environment) as server):
             try:
-                check_flight(wait_for_port(server, log))
+                run_id = check_flight(wait_for_port(server, log))
             except Exception:
                 for path in (log, *output.glob("*.log")):
                     print(path.read_text(encoding="utf-8", errors="replace"), file=sys.stderr)
@@ -104,6 +105,10 @@ def main():
                         server.wait(timeout=10)
                     except subprocess.TimeoutExpired:
                         server.kill()
+        standalone = workspace / "standalone.html"
+        subprocess.run([sys.executable, "-m", "visualization.flight_replay", "--sitl-run", str(output / run_id),
+                        "--output", str(standalone)], check=True, timeout=30)
+        assert b"function createSoftwareRenderer" in standalone.read_bytes()
 
 
 if __name__ == "__main__":

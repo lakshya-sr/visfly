@@ -11,6 +11,7 @@ from contextlib import ExitStack
 from dataclasses import asdict
 from pathlib import Path
 from tempfile import mkdtemp
+from time import monotonic
 
 import cv2
 import jsbsim
@@ -58,6 +59,7 @@ def run_dataset(
         raise ValueError("control offsets require a navigation rate and cannot be combined with an aileron schedule")
     imu = Imu(settings.imu, seed=config.random_seed) if settings.imu is not None else None
     if terrain is None:
+        LOGGER.info("Loading terrain %s", settings.terrain_image)
         terrain = Terrain.load(settings.terrain_image, settings.terrain_metadata)
     frame = terrain.geographic_frame
     if frame is None:
@@ -86,6 +88,10 @@ def run_dataset(
     statuses: Counter[str] = Counter()
     imu_count = 0
     rate = config.update_rates_hz["camera"]
+    LOGGER.info("Recording %s at %dx%d, %.2f Hz camera, lossless frames %s, video %s",
+                config.aircraft.model, camera.width_px, camera.height_px, rate,
+                "on" if settings.record_frames else "off", "on" if settings.record_video else "off")
+    next_progress = monotonic() + 5
     video_path = directory / "preview.mp4"
     padding = (camera.width_px % 2, camera.height_px % 2)
     video_size = (camera.width_px + padding[0], camera.height_px + padding[1])
@@ -145,6 +151,10 @@ def run_dataset(
                     aircraft.set_trim_offsets(*control_offsets(tick.timestamp_s))
                 if on_telemetry is not None and ("telemetry" in tick.updates or tick.index == engine.steps):
                     on_telemetry(tick.timestamp_s, state.position_ned_m, body_to_world)
+                if tick.index % 100 == 0 and monotonic() >= next_progress:
+                    LOGGER.info("Dataset progress: %.1f/%.1f s simulated, %d camera samples",
+                                tick.timestamp_s, config.duration_s, sum(statuses.values()))
+                    next_progress = monotonic() + 5
     except cv2.error as exc:
         raise OSError(f"OpenCV dataset recording failed in {directory}: {exc}") from exc
 

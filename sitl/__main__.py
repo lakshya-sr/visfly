@@ -105,6 +105,7 @@ def run(args, mavutil) -> Path:
     route = args.route or ("straight" if config.aircraft.model == RASCAL_MODEL else None)
     preset = _CONFIG / (f"sitl_route_{route}.json" if route else "sitl_guidance.json")
     settings_route = read_json_object(args.guidance or preset, "SITL waypoint settings")
+    LOGGER.info("Loading flight profile %s and camera terrain %s", args.config, settings.terrain_image)
     terrain = Terrain.load(settings.terrain_image, settings.terrain_metadata)
     frame = terrain.geographic_frame
     if frame is None:
@@ -123,6 +124,9 @@ def run(args, mavutil) -> Path:
     method = args.vision_method
     if method == "auto":
         method = "gradient" if reference_terrain is not terrain else "sift"
+    LOGGER.info("SITL plan: %s, %d waypoints, %.1f s flight limit, camera %.2f Hz, %s",
+                config.aircraft.model, len(mission.waypoints), config.duration_s, config.update_rates_hz["camera"],
+                f"{method} localization ({'measurement' if args.measure_vision else 'navigation'})" if use_localizer else "GPS only")
     vision_config = gradient_config = None
     localizer = None
     if use_localizer and method == "gradient":
@@ -206,6 +210,7 @@ def run(args, mavutil) -> Path:
         command = [str(args.binary.resolve()), "--model", "JSON:127.0.0.1", "--home", home,
                    "--rate", str(rate), "--speedup", "1", "--base-port", str(args.base_port),
                    "--sim-port-out", str(physics.getsockname()[1]), "--defaults", parameters.name]
+        LOGGER.info("Starting ArduPlane on port %d and waiting for initial GPS and EKF state", args.base_port)
         process = subprocess.Popen(command, cwd=output, stdout=console, stderr=subprocess.STDOUT)
         try:
             link = mavutil.mavlink_connection(f"tcp:127.0.0.1:{args.base_port}", source_system=255,
@@ -240,6 +245,8 @@ def run(args, mavutil) -> Path:
     temporary = output / "summary.tmp"
     temporary.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
     temporary.replace(output / "summary.json")
+    LOGGER.info("SITL finished: %s, %.2f s simulated, %d/%d waypoints captured",
+                report["stop_reason"], report["simulation_seconds"], len(report["truth_captures"]), len(mission.waypoints))
     return output
 
 
@@ -316,6 +323,8 @@ def exchange(args, mavutil, link, physics, process, aircraft, state, world_axes,
     ekf_positions = 0
     flight_steps = Fraction(str(config.duration_s)) // Fraction(str(config.timestep_s))
     startup_steps = math.ceil(mission.startup_timeout_s / config.timestep_s)
+    startup_log_steps = round(5 / config.timestep_s)
+    progress_log_steps = round(10 / config.timestep_s)
     while flight_start is None or tick - flight_start <= flight_steps:
         try:
             packet, address = physics.recvfrom(256)
@@ -396,10 +405,14 @@ def exchange(args, mavutil, link, physics, process, aircraft, state, world_axes,
                 target_confirmed = message.result == mavlink.MAV_RESULT_ACCEPTED
             elif topic == "COMMAND_ACK" and message.command == mavlink.MAV_CMD_SET_EKF_SOURCE_SET:
                 if message.result == mavlink.MAV_RESULT_ACCEPTED:
+                    if not source_switched:
+                        LOGGER.info("ArduPlane accepted the ExternalNav EKF source at %.2f s", timestamp)
                     source_switched = True
                     source_switch_s = timestamp
                     ekf_healthy_since = None
             elif topic == "PARAM_VALUE" and message.param_id == "SIM_GPS1_ENABLE":
+                if not gps_disable_confirmed and message.param_value == 0:
+                    LOGGER.info("ArduPlane confirmed simulated GPS disabled at %.2f s", timestamp)
                 gps_disable_confirmed |= message.param_value == 0
             elif topic == "STATUSTEXT" and "external nav" in message.text.lower():
                 source_reported = True
@@ -418,6 +431,14 @@ def exchange(args, mavutil, link, physics, process, aircraft, state, world_axes,
             state = aircraft.step()
         clearance = terrain.terrain_down_m - state.position_ned_m[2]
         airspeed = aircraft.true_airspeed_mps()
+        if flight_start is None and tick and tick % startup_log_steps == 0:
+            LOGGER.info("SITL startup %.0f/%.0f s: GPS fix %s, EKF position %s, mode %s",
+                        timestamp, mission.startup_timeout_s, gps_fix_type if gps_fix_type is not None else "pending",
+                        "ready" if position_ready else "pending", mode or "waiting for heartbeat")
+        if flight_start is not None and tick > flight_start and (tick - flight_start) % progress_log_steps == 0:
+            LOGGER.info("Flight %.0f/%.0f s: %d/%d waypoints reached, %.1f m clearance, %.1f m/s airspeed",
+                        (tick - flight_start) * config.timestep_s, config.duration_s,
+                        estimated_route.index, len(mission.waypoints), clearance, airspeed)
         flight_abort = None
         if flight_start is not None:
             minimum_clearance = min(minimum_clearance, clearance)
@@ -612,10 +633,13 @@ def exchange(args, mavutil, link, physics, process, aircraft, state, world_axes,
                 agreement = not use_vision_velocity or (position_agrees and velocity_agrees and innovations_agree)
             if (fresh_vision and agreement and since_launch >= mission.vision_switch_after_launch_s
                     and not source_switched and timestamp - last_source_request >= 1):
+                if last_source_request == -math.inf:
+                    LOGGER.info("Requesting the ExternalNav EKF source at %.2f s", timestamp)
                 link.mav.command_long_send(1, 1, mavlink.MAV_CMD_SET_EKF_SOURCE_SET, 0, 2, 0, 0, 0, 0, 0, 0)
                 last_source_request = timestamp
             if (source_switched and timestamp - source_switch_s >= 1
                     and fresh_vision and agreement and gps_disable_requested is None):
+                LOGGER.info("Requesting simulated GPS disable at %.2f s", timestamp)
                 link.mav.param_set_send(1, 1, b"SIM_GPS1_ENABLE", 0, mavlink.MAV_PARAM_TYPE_INT8)
                 gps_disable_requested = timestamp
 

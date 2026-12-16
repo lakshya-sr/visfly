@@ -2,6 +2,8 @@
 
 Headless fixed-wing simulation for vision-based localization during simulated GPS outages. Visfly combines JSBSim flight dynamics, a virtual camera over satellite imagery, and optional ArduPlane SITL. Mission Control provides waypoint editing, onboard camera playback, and a 3D replay.
 
+The simulation and localization feature set is frozen. Maintenance focuses on usability, reliability, and reproducible runs.
+
 ## Quick start
 
 On Windows, use the [PowerShell setup](docs/windows.md). For a browser-based workspace, use the [GitHub Codespaces setup](docs/codespaces.md). The steps below use a Linux shell.
@@ -10,10 +12,34 @@ From the repository root, activate the existing environment and launch Mission C
 
 ```bash
 source .venv/bin/activate
-python -m visfly mission
+python -m control
 ```
 
-Open the address printed in the terminal, usually `http://127.0.0.1:8765`. Choose a route and position source, then select **Start simulation**. Open **Onboard camera** for the live feed. After the flight, select **3D replay** to play, scrub, orbit, tilt, pan, and zoom. The playback time carries between views, and the renderer falls back to software when WebGL is unavailable.
+Open the address printed in the terminal, usually `http://127.0.0.1:8765`. Choose a route and position source, then select **Start simulation**. Open **Onboard camera** for the live feed. After the flight, select **3D replay** to play, scrub, orbit, tilt, pan, and zoom. The playback time carries between views, and the renderer falls back to software when WebGL is unavailable. Select **New flight** to return to the planner with the current profile's defaults.
+
+The Mission Control terminal shows which workflow or flight is running, its progress, and the path to its full log. Standalone simulation, imagery import, and replay commands report progress directly in the terminal.
+
+| Dashboard tab | What you can do |
+| --- | --- |
+| Mission | Set waypoints, fly a route, and review telemetry, camera frames, and 3D replay |
+| Workflows | Set the interactive flight profile and terrain, download imagery, generate datasets, run headless flights and benchmarks, score localization, and export replays |
+| Configuration | Browse JSON and ArduPlane parameter files and save edited copies under `config/dashboard-*` |
+| Outputs | Browse and download run data, reports, logs, plots, and replay files |
+
+On a fresh checkout, open **Workflows → Download Pune imagery** to install Esri or Google terrain. For a quick check with bundled terrain, choose **Generate a simulation dataset**. Workflow inputs use project-relative paths such as `config/dataset_demo.json` and `outputs/run_EXAMPLE`. Keep the dashboard local, or use a private forwarded port in Codespaces. Use the CLI when selecting a custom executable or launching a desktop browser.
+
+Choose **Workflows → Download custom imagery** to change the geographic bounds, origin, zoom, and terrain grid. Give each map a new directory under `outputs/`. In **Mission setup**, choose **Custom terrain directory**, enter the map path, and select a flight profile that launches inside it. Click **Apply and open planner** to set waypoints and fly from the dashboard.
+
+## Standalone programs
+
+| Program | Command |
+| --- | --- |
+| Control dashboard | `python -m control` |
+| Headless JSBSim dataset | `python -m simulation --config config/dataset_demo.json` |
+| ArduPlane SITL flight | `python -m sitl --route straight` |
+| Offline 3D replay | `python -m visualization.flight_replay --dataset outputs/run_EXAMPLE` |
+
+The replay command accepts JSBSim datasets and completed SITL run directories. The exported HTML includes terrain and telemetry for offline viewing. Existing `python -m visfly` and `python main.py` commands remain available.
 
 ## Flight paths
 
@@ -48,7 +74,7 @@ python -m visfly fly --route right --source gps --measure-vision \
   --imagery google --reference-imagery esri --shutter-ms 16.667 --record-camera-preview
 ```
 
-Esri is the default camera map. The reference defaults to the camera map, and `--shutter-ms 0` disables exposure blur. To change the camera map in Mission Control, launch it with `python -m visfly mission --imagery google`.
+Esri is the default camera map. The reference defaults to the camera map, and `--shutter-ms 0` disables exposure blur. Switch the interactive camera map in **Workflows → Mission setup**.
 
 ```bash
 python -m visfly benchmark                                  # 8 runs with straight and left
@@ -66,7 +92,7 @@ source .venv/bin/activate
 python -m pip install -r requirements.txt
 ```
 
-To verify JSBSim and the bundled synthetic terrain, run `python main.py --config config/dataset_demo.json`. To run the tests, use `python -m unittest discover -v`. For the six-second Pune camera video and replay, import Esri and run `python -m visfly demo`.
+To verify JSBSim and the bundled synthetic terrain, run `python -m simulation --config config/dataset_demo.json`. Run the Python tests with `python -m unittest discover -v` and the browser playback unit tests with `node --test tests/test_playback.cjs`. For the six-second Pune camera video and replay, import Esri and run `python -m visfly demo`.
 
 ### Google and Esri imagery around Pune
 

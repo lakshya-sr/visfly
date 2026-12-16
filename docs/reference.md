@@ -497,7 +497,7 @@ Choose **Vision after GPS init**, **GPS + vision measurement**, or **GPS only**.
 
 After the run, select **3D replay** to expand the player across the tab. The current playback time carries between the map, camera, and 3D views. The result panel reports timely fixes, horizontal RMSE, the longest fix gap, and worker p95 for new vision runs. **Use this route for a new run** copies the flight settings into the planner. The portable 3D replay limits its display texture to 4096 pixels per side for software WebGL. The planner and camera simulation use the full terrain raster. Default Pune runs are saved under `outputs/mission_control_pune/`.
 
-Use `python -m visfly mission --imagery google` for Google. To select the C172P on the Pune map, use `python -m visfly mission --config config/dataset_sitl_pune.json`. The California terrain and its run history are available with `--config config/dataset_sitl_route.json`. Older Pune recordings retain their original terrain and camera settings.
+Use **Workflows → Mission setup** to switch between installed imagery providers or choose a custom map and flight profile. Select `config/dataset_sitl_pune.json` for the C172P over Pune. The California profile and its original run history are available by launching `python -m control --config config/dataset_sitl_route.json`. Recorded flights use their saved terrain and camera settings.
 
 The interface uses Python's standard-library HTTP server on loopback. The simulation runs in a separate process without a display server. With an SSH connection to the simulation host, forward port 8765 to use the browser on your own computer. `--port` changes the UI port and `--base-port` changes the ArduPlane ports.
 

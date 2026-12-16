@@ -25,6 +25,8 @@ h1 { font-size: 24px; font-weight: 660; letter-spacing: -.035em; }
 h2 { font-size: 14px; font-weight: 650; }
 a { color: var(--accent); }
 .topbar { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 13px clamp(16px, 3vw, 44px); border-bottom: 1px solid var(--line); }
+.topbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+#new-flight { color: var(--accent); white-space: nowrap; }
 .wordmark, .connection { display: flex; align-items: center; gap: 10px; }
 .wordmark { font-size: 12px; font-weight: 750; letter-spacing: .13em; }
 .wordmark strong { font-size: 15px; font-weight: 600; letter-spacing: -.015em; }
@@ -131,4 +133,43 @@ select, input[type=number] { padding: 6px 7px; }
   .scene { height: clamp(300px, 54vh, 500px); }
   .topbar { padding-inline: 12px; }
   .connection b, .viewer-label { display: none; }
+}
+
+.dashboard-nav { justify-content: center; }
+.dashboard-heading { display: grid; gap: 4px; margin-block: 5px 18px; }
+.dashboard-heading p, .imagery-controls p { color: var(--muted); }
+.dashboard-grid { display: grid; grid-template-columns: minmax(290px, 440px) minmax(0, 1fr); gap: 14px; align-items: start; }
+.dashboard-card { padding: 17px; }
+.dashboard-card form, .dashboard-card label, .dashboard-card#config-form { display: grid; gap: 9px; }
+.dashboard-card label { min-width: 0; gap: 5px; }
+.dashboard-card select, .dashboard-card input:not([type=checkbox]), .dashboard-card textarea {
+  width: 100%; background: var(--inset); color: var(--text); border: 1px solid var(--line);
+  border-radius: 6px; padding: 7px 9px; font: inherit;
+}
+.dashboard-card textarea, .workflow-log { font: 13px/1.5 ui-monospace, monospace; }
+.dashboard-card textarea { resize: vertical; min-height: 160px; }
+.workflow-fields { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 10px; }
+.workflow-fields label:has(input[type=text]) { grid-column: 1 / -1; }
+.workflow-description { color: var(--muted); font-size: 13px; }
+.workflow-group { min-width: 0; margin: 0; padding: 8px 10px 10px; grid-column: 1 / -1; border: 1px solid var(--line); border-radius: 6px; }
+.workflow-group legend { padding-inline: 5px; font-weight: 650; }
+.workflow-fields .check-option { display: flex; align-items: center; flex-direction: row-reverse; justify-content: flex-end; }
+.workflow-fields input[type=checkbox] { accent-color: var(--accent); }
+.dashboard-row { display: flex; justify-content: space-between; align-items: center; gap: 9px; flex-wrap: wrap; }
+.dashboard-row span { color: var(--muted); }
+.workflow-log { white-space: pre-wrap; overflow-wrap: anywhere; min-height: 260px; max-height: 55vh; overflow: auto;
+  background: var(--inset); border: 1px solid var(--line); border-radius: 7px; padding: 12px; margin-block: 12px; }
+.imagery-controls { margin-top: 15px; padding-top: 13px; border-top: 1px solid var(--line); }
+.imagery-controls form { margin-top: 8px; }
+.config-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.artifact-list { list-style: none; margin: 12px 0 0; padding: 0; }
+.artifact-list li { min-width: 0; display: flex; align-items: center; min-height: 39px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.artifact-list button { background: transparent; text-align: left; border-color: transparent; color: var(--accent); }
+.artifact-list a, .artifact-list li:only-child:not(:has(a, button)) { padding-inline: 11px; }
+.artifact-list a { display: block; padding-block: 8px; }
+.dashboard-error { margin-top: 12px; color: #ffbaae; overflow-wrap: anywhere; }
+@media (max-width: 850px) {
+  .topbar { flex-wrap: wrap; }
+  .dashboard-nav { order: 3; width: 100%; justify-content: flex-start; }
+  .dashboard-grid, .config-fields { grid-template-columns: minmax(0, 1fr); }
 }

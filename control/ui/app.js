@@ -3,7 +3,7 @@
 const byId = id => document.getElementById(id);
 const map = byId("map");
 const context = map.getContext("2d");
-const terrain = new Image();
+let terrain = new Image(), mapMetadata = null, mapLaunch = null;
 const colors = { plan: "#eef8ee", gps: "#79d4f7", nav: "#a1efc1", ekf: "#fac587" };
 const copy = points => points.map(point => [...point]);
 const format = (value, unit, digits = 0) => Number.isFinite(value) ? `${value.toFixed(digits)} ${unit}` : "—";
@@ -13,7 +13,11 @@ let view = { zoom: 1, x: 0, y: 0 };
 let width = 1, height = 1;
 let selectionVersion = 0;
 let displayed = null, active = null, sending = false, run = null;
-let track = [], offset = 0, frame = 0, time = 0, follow = true, playing = false, lastTime = null;
+let track = [], offset = 0;
+const playback = createPlayback();
+const frameIndex = () => sampleIndexAt(track, playback.state.time, sample => sample.flight_s);
+const orbitFrame = byId("orbit-frame");
+orbitFrame.visflyPlayback = playback;
 let sceneTab = "map";
 let preflightCamera = null;
 let gesture = null;
@@ -33,6 +37,32 @@ function error(message = "") {
   byId("error").hidden = !message;
 }
 
+async function loadMap(metadata, launch, url, revision = selectionVersion) {
+  if (url !== terrain.getAttribute("src") || !terrain.naturalWidth) {
+    const image = new Image();
+    await new Promise((resolve, reject) => {
+      image.onload = resolve;
+      image.onerror = () => reject(new Error("Unable to load the terrain image."));
+      image.src = url;
+    });
+    if (revision !== selectionVersion) return;
+    terrain = image;
+    view = { zoom: 1, x: 0, y: 0 };
+  }
+  mapMetadata = metadata;
+  mapLaunch = launch;
+  byId("attribution").textContent = [`${metadata.resolution_m_per_px} m/px`, metadata.attribution].filter(Boolean).join(" · ");
+  document.querySelector(".map-overlay span").style.transform = `rotate(${-(metadata.rotation_clockwise_deg ?? 0)}deg)`;
+  draw();
+}
+
+function canReuseRoute() {
+  const current = planner?.map.geographic_origin;
+  const recorded = mapMetadata?.geographic_origin;
+  return current && recorded && ["datum", "latitude_deg", "longitude_deg", "ellipsoid_height_m"]
+    .every(key => current[key] === recorded[key]);
+}
+
 function mapFrame() {
   const scale = Math.min(width / terrain.naturalWidth, height / terrain.naturalHeight) * view.zoom;
   const w = terrain.naturalWidth * scale;
@@ -41,7 +71,7 @@ function mapFrame() {
 }
 
 function toScreen([north, east]) {
-  const { pixel_00_ne_m: [n0, e0], resolution_m_per_px: m, rotation_clockwise_deg: tilt = 0 } = planner.map;
+  const { pixel_00_ne_m: [n0, e0], resolution_m_per_px: m, rotation_clockwise_deg: tilt = 0 } = mapMetadata;
   const angle = tilt * Math.PI / 180;
   const dn = (north - n0) / m, de = (east - e0) / m;
   const col = -Math.sin(angle) * dn + Math.cos(angle) * de;
@@ -53,7 +83,7 @@ function toScreen([north, east]) {
 function toWorld(x, y) {
   const [left, top, scale, w, h] = mapFrame();
   if (x < left || y < top || x >= left + w || y >= top + h) return null;
-  const { pixel_00_ne_m: [n0, e0], resolution_m_per_px: m, rotation_clockwise_deg: tilt = 0 } = planner.map;
+  const { pixel_00_ne_m: [n0, e0], resolution_m_per_px: m, rotation_clockwise_deg: tilt = 0 } = mapMetadata;
   const col = (x - left) / scale - 0.5, row = (y - top) / scale - 0.5;
   const angle = tilt * Math.PI / 180;
   return [n0 - m * (Math.sin(angle) * col + Math.cos(angle) * row),
@@ -77,8 +107,8 @@ function line(points, color, dash, widthPx) {
 }
 
 function draw() {
-  if (!planner || !terrain.complete || !terrain.naturalWidth) return;
   context.clearRect(0, 0, width, height);
+  if (!mapMetadata || !terrain.complete || !terrain.naturalWidth) return;
   const [x, y, scale, w, h] = mapFrame();
   context.drawImage(terrain, x, y, w, h);
   context.save();
@@ -86,8 +116,8 @@ function draw() {
   context.rect(x, y, w, h);
   context.clip();
   context.lineJoin = "round";
-  line([planner.launch, ...route], colors.plan, [6, 5], 1.5);
-  const visible = track.slice(0, frame + 1);
+  line(mapLaunch ? [mapLaunch, ...route] : route, colors.plan, [6, 5], 1.5);
+  const visible = track.slice(0, frameIndex() + 1);
   let previous, segment = [], usingNav = false, estimates = [];
   for (const sample of visible) {
     const nav = sample.external_nav && sample.gps_fix < 3;
@@ -107,14 +137,16 @@ function draw() {
   line(segment, usingNav ? colors.nav : colors.gps, [], 3);
   line(estimates, colors.ekf, [4, 4], 1.25);
 
-  const [lx, ly] = toScreen(planner.launch);
-  context.fillStyle = "#132924";
-  context.strokeStyle = colors.gps;
-  context.lineWidth = 1.5;
-  context.fillRect(lx - 5, ly - 5, 10, 10);
-  context.strokeRect(lx - 5, ly - 5, 10, 10);
+  if (mapLaunch) {
+    const [lx, ly] = toScreen(mapLaunch);
+    context.fillStyle = "#132924";
+    context.strokeStyle = colors.gps;
+    context.lineWidth = 1.5;
+    context.fillRect(lx - 5, ly - 5, 10, 10);
+    context.strokeRect(lx - 5, ly - 5, 10, 10);
+  }
 
-  const radius = (run?.request.capture_radius_m ?? planner.capture_radius_m) / planner.map.resolution_m_per_px * scale;
+  const radius = (run?.request.capture_radius_m ?? planner?.capture_radius_m ?? 0) / mapMetadata.resolution_m_per_px * scale;
   route.forEach((point, index) => {
     const [px, py] = toScreen(point);
     const highlight = index === selected || (previous && index === previous.waypoint);
@@ -144,7 +176,7 @@ function draw() {
   });
   if (previous) {
     const [px, py] = toScreen(previous.ne);
-    const angle = (previous.heading_deg - (planner.map.rotation_clockwise_deg ?? 0)) * Math.PI / 180;
+    const angle = (previous.heading_deg - (mapMetadata.rotation_clockwise_deg ?? 0)) * Math.PI / 180;
     context.translate(px, py);
     context.rotate(angle);
     context.beginPath();
@@ -166,6 +198,7 @@ function editable() { return !displayed && !sending && !!planner; }
 
 function updateControls() {
   const edit = editable();
+  byId("new-flight").disabled = !planner || sending || !!active;
   byId("start").disabled = !edit || !route.length || !!active;
   byId("stop").hidden = !active;
   byId("preset").disabled = !edit;
@@ -176,11 +209,15 @@ function updateControls() {
   byId("navigation-source").disabled = !edit;
   byId("reference-imagery").disabled = !edit || byId("navigation-source").value === "gps";
   byId("exposure").disabled = !edit;
-  byId("edit").hidden = !displayed;
+  byId("edit").hidden = !displayed || !canReuseRoute();
   map.classList.toggle("readonly", !edit);
   const complete = !!run && run.state !== "running" && track.length > 1;
   byId("orbit-tab").disabled = !complete;
-  byId("follow").hidden = !displayed || run?.state !== "running" || follow;
+  updateFollow();
+}
+
+function updateFollow() {
+  byId("follow").hidden = !displayed || run?.state !== "running" || playback.state.following;
 }
 
 function routeList() {
@@ -266,65 +303,37 @@ function showTab(tab) {
   const orbit = tab === "orbit";
   const camera = tab === "camera";
   if (displayed) window.history.replaceState(null, "", `/?run=${displayed}${tab === "map" ? "" : `&view=${tab}`}`);
-  const orbitFrame = byId("orbit-frame");
-  byId("workspace").hidden = orbit;
-  byId("orbit-workspace").hidden = !orbit;
-  document.body.classList.toggle("viewing-orbit", orbit);
-  if (orbit) {
-    pause();
-    const url = `/api/runs/${displayed}/replay?embedded=1`;
-    if (orbitFrame.getAttribute("src") !== url) orbitFrame.src = url;
-    return;
+  const missionVisible = document.querySelector('[data-page="mission"]').getAttribute("aria-pressed") === "true";
+  byId("workspace").hidden = orbit || !missionVisible;
+  byId("orbit-workspace").hidden = !orbit || !missionVisible;
+  document.body.classList.toggle("viewing-orbit", orbit && missionVisible);
+  const orbitURL = orbit ? `/api/runs/${displayed}/replay?embedded=1` : null;
+  if (orbitFrame.getAttribute("src") !== orbitURL) {
+    orbitFrame.releasePlayback?.();
+    delete orbitFrame.releasePlayback;
+    if (orbitURL) orbitFrame.src = orbitURL;
+    else orbitFrame.removeAttribute("src");
   }
-  const orbitSeek = orbitFrame.hasAttribute("src") ? orbitFrame.contentDocument?.getElementById("seek") : null;
-  if (orbitSeek?.dataset.synchronized && track.length) {
-    const orbitTime = orbitSeek.valueAsNumber;
-    const next = track.findIndex(sample => sample.flight_s > orbitTime);
-    frame = next < 0 ? track.length - 1 : Math.max(0, next - 1);
-    follow = false;
-    showTelemetry();
-  }
-  if (orbitFrame.hasAttribute("src")) orbitFrame.removeAttribute("src");
+  if (orbit) return;
   byId("map-tab").setAttribute("aria-pressed", String(!camera));
   byId("camera-tab").setAttribute("aria-pressed", String(camera));
   byId("camera-view").hidden = !camera;
   document.querySelectorAll("#map, .map-overlay, .zoom, .attribution, .legend").forEach(
     element => { element.hidden = camera; });
-  if (camera) showCamera(track[frame] ?? preflightCamera);
-  else draw();
+  showTelemetry();
 }
-
-byId("orbit-frame").addEventListener("load", event => {
-  const orbitFrame = event.currentTarget;
-  const document = orbitFrame.contentDocument;
-  const seek = document?.getElementById("seek");
-  if (!seek) return;
-  const started = performance.now();
-  function sync() {
-    if (sceneTab !== "orbit" || orbitFrame.contentDocument !== document) return;
-    if (document.getElementById("clock")?.textContent.includes(" / ")) {
-      seek.value = track[frame]?.flight_s ?? 0;
-      seek.dispatchEvent(new Event("input"));
-      seek.dataset.synchronized = "true";
-    } else if (performance.now() - started < 5000) {
-      requestAnimationFrame(sync);
-    }
-  }
-  sync();
-});
 
 function showCamera(sample) {
   const image = byId("camera-image");
   const message = byId("camera-message");
   const readout = byId("camera-readout");
   const capture = sample?.camera;
-  if (!planner?.camera_feed || !capture || !displayed) {
+  if (!capture || !displayed) {
     image.onload = image.onerror = null;
     image.removeAttribute("src");
     image.hidden = readout.hidden = true;
     message.hidden = false;
-    message.textContent = !planner?.camera_feed ? "Restart Mission Control to enable the camera feed." :
-      !displayed ? "Start a simulation to see the onboard camera." :
+    message.textContent = !displayed ? "Start a simulation to see the onboard camera." :
       !run || run.state === "running" ? "Waiting for the first camera frame." :
       "This run has no recorded camera frame at this time.";
     return;
@@ -353,26 +362,22 @@ function showCamera(sample) {
 }
 
 function showTelemetry() {
-  const sample = track[frame];
-  byId("clock").textContent = format(sample?.flight_s ?? 0, "s", 1);
+  const sample = track[frameIndex()];
+  byId("clock").textContent = format(playback.state.time, "s", 1);
   byId("height").textContent = format(sample?.clearance_m, "m");
   byId("airspeed").textContent = format(sample?.airspeed_mps, "m/s", 1);
   byId("bank").textContent = Number.isFinite(sample?.bank_deg) ? `${sample.bank_deg.toFixed(0)}°` : "—";
   byId("progress").textContent = sample ? `${sample.waypoint} / ${route.length}` : "—";
   byId("fix-age").textContent = format(sample?.pose_age_s, "s", 1);
   byId("source").textContent = sample?.external_nav && sample.gps_fix < 3 ? "ExternalNav" : sample?.gps_fix >= 3 ? "GPS" : "—";
-  byId("seek").max = Math.max(0, track.length - 1);
-  byId("seek").value = frame;
-  byId("seek").disabled = track.length < 2;
-  byId("play").disabled = track.length < 2;
   if (sceneTab === "camera") showCamera(sample ?? preflightCamera);
-  else draw();
+  if (sceneTab === "map") draw();
 }
 
-function status() {
+function status(renderTelemetry = true) {
   const summary = run?.summary;
   const phase = run?.state;
-  const model = run?.request.aircraft_model ?? planner?.aircraft_model ?? "c172p";
+  const model = run?.request.aircraft_model ?? planner?.aircraft_model ?? "";
   byId("aircraft-model").textContent = ({ Rascal: "Rascal 110", c172p: "C172P" })[model] ?? model ?? "";
   byId("title").textContent = displayed ? "Flight details" : "Plan a flight";
   byId("instruction").textContent = displayed ? "Use the timeline to inspect the flight." :
@@ -404,23 +409,7 @@ function status() {
     byId("summary").href = `/api/runs/${displayed}/summary`;
   }
   updateControls();
-  showTelemetry();
-}
-
-function pause() {
-  playing = false;
-  lastTime = null;
-  byId("play").textContent = "Play";
-}
-
-function animation(now) {
-  if (!playing) return;
-  if (lastTime !== null) time += (now - lastTime) / 1000 * Number(byId("speed").value);
-  lastTime = now;
-  while (frame + 1 < track.length && track[frame + 1].flight_s <= time) frame++;
-  showTelemetry();
-  if (frame + 1 >= track.length) pause();
-  else requestAnimationFrame(animation);
+  if (renderTelemetry) showTelemetry();
 }
 
 async function poll(id) {
@@ -436,33 +425,42 @@ async function poll(id) {
     byId("duration").value = run.request.duration_s;
     byId("navigation-source").value = run.request.measure_vision ? "gps-measure" : run.request.source;
     byId("reference-imagery").value = run.request.reference_imagery ?? "";
-    byId("exposure").value = run.request.shutter_ms ?? run.summary?.shutter_exposure_ms ?? planner.shutter_ms ?? 0;
+    byId("exposure").value = run.request.shutter_ms ?? run.summary?.shutter_exposure_ms ?? planner?.shutter_ms ?? 0;
     routeList();
   }
   const airborne = payload.track.filter(sample => sample.flight_s !== null);
   const preflight = payload.track.findLast(sample => sample.flight_s === null && sample.camera);
   if (preflight) preflightCamera = preflight;
   track.push(...airborne);
-  if (follow) frame = Math.max(0, track.length - 1);
   if (run.state === "running") active = id;
   else if (active === id) active = null;
-  status();
+  status(!playback.setBounds(track[0]?.flight_s ?? 0, track.at(-1)?.flight_s ?? 0));
 }
 
 async function openRun(id) {
-  selectionVersion++;
+  const revision = ++selectionVersion;
   displayed = id;
   run = null;
   track = [];
   preflightCamera = null;
   offset = 0;
-  frame = 0;
-  follow = true;
   selected = -1;
-  pause();
+  gesture = null;
+  mapMetadata = null;
+  error();
+  playback.reset(true);
   showTab(sceneTab);
   routeList();
-  try { await poll(id); await refreshHistory(); } catch (failure) { error(failure.message); }
+  try {
+    await poll(id);
+    if (revision !== selectionVersion) return;
+    const recording = await api(`/api/runs/${id}/map`);
+    if (revision !== selectionVersion) return;
+    await loadMap(recording.map, recording.launch ?? track[0]?.ne, recording.url, revision);
+    await refreshHistory();
+  } catch (failure) {
+    if (revision === selectionVersion) error(failure.message);
+  }
 }
 
 async function refreshHistory() {
@@ -496,7 +494,7 @@ async function refreshHistory() {
 }
 
 map.addEventListener("pointerdown", event => {
-  if (!planner || !terrain.naturalWidth || ![0, 1, 2].includes(event.button)) return;
+  if (!mapMetadata || !terrain.naturalWidth || ![0, 1, 2].includes(event.button)) return;
   const rect = map.getBoundingClientRect();
   const x = event.clientX - rect.left, y = event.clientY - rect.top;
   const pin = editable() && event.button === 0 && !event.shiftKey ?
@@ -576,21 +574,49 @@ byId("add").onclick = () => {
   changeRoute([...route, [0, 0]], route.length);
   byId("waypoints").lastElementChild?.querySelector("input")?.focus();
 };
-byId("edit").onclick = () => {
-  selectionVersion++;
+function usePlannerDefaults() {
+  const preset = planner.default_route ?? "left";
+  route = copy(planner.presets[preset] ?? []);
+  byId("preset").value = preset;
+  byId("navigation-source").value = "vision";
+  byId("reference-imagery").value = "";
+  byId("duration").value = planner.duration_s ?? 75;
+  byId("exposure").value = planner.shutter_ms ?? 0;
+}
+
+async function returnToPlanner() {
+  const revision = ++selectionVersion;
   displayed = run = null;
   track = [];
+  offset = 0;
   preflightCamera = null;
-  frame = 0;
   undo = [];
-  byId("preset").value = "custom";
+  selected = -1;
+  gesture = null;
+  mapMetadata = null;
+  map.classList.remove("dragging");
   error();
-  pause();
+  playback.reset();
   window.history.replaceState(null, "", "/");
   showTab("map");
+  try { await loadMap(planner.map, planner.launch, "/map.png", revision); }
+  catch (failure) { if (revision === selectionVersion) error(failure.message); }
+  if (revision !== selectionVersion) return;
   routeList();
   status();
+  byId("preset").focus();
   refreshHistory().catch(failure => error(failure.message));
+}
+
+byId("new-flight").onclick = () => {
+  if (byId("new-flight").disabled) return;
+  usePlannerDefaults();
+  return returnToPlanner();
+};
+byId("edit").onclick = () => {
+  if (!canReuseRoute()) return;
+  byId("preset").value = "custom";
+  returnToPlanner();
 };
 byId("run-form").onsubmit = async event => {
   event.preventDefault();
@@ -613,32 +639,10 @@ byId("stop").onclick = async () => {
   if (!active) return;
   try { await api(`/api/runs/${active}/stop`, {}); } catch (failure) { error(failure.message); }
 };
-byId("seek").oninput = event => {
-  pause();
-  follow = false;
-  frame = Number(event.target.value);
-  time = track[frame].flight_s;
+bindPlayback(playback, { play: byId("play"), seek: byId("seek"), speed: byId("speed"), follow: byId("follow") }, () => {
   showTelemetry();
-  updateControls();
-};
-byId("play").onclick = () => {
-  if (playing) { pause(); return; }
-  if (track.length < 2) return;
-  follow = false;
-  if (frame >= track.length - 1) frame = 0;
-  time = track[frame].flight_s;
-  playing = true;
-  byId("play").textContent = "Pause";
-  updateControls();
-  requestAnimationFrame(animation);
-};
-byId("follow").onclick = () => {
-  pause();
-  follow = true;
-  frame = Math.max(0, track.length - 1);
-  updateControls();
-  showTelemetry();
-};
+  updateFollow();
+});
 
 async function tick() {
   const watchingLive = displayed && (run === null || run.state === "running");
@@ -653,38 +657,33 @@ async function tick() {
 }
 
 async function init() {
+  new ResizeObserver(() => {
+    if (!map.clientWidth || !map.clientHeight) return;
+    width = map.clientWidth;
+    height = map.clientHeight;
+    const pixelRatio = Math.min(2, window.devicePixelRatio || 1);
+    map.width = Math.round(width * pixelRatio);
+    map.height = Math.round(height * pixelRatio);
+    context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+    draw();
+  }).observe(map);
   try {
     planner = await api("/api/planner");
-    const defaultRoute = planner.default_route ?? "left";
-    route = copy(planner.presets[defaultRoute]);
-    byId("preset").value = defaultRoute;
-    byId("duration").value = planner.duration_s ?? 75;
-    byId("exposure").value = planner.shutter_ms ?? 0;
+    usePlannerDefaults();
+    for (const option of byId("preset").options) {
+      option.disabled = option.value !== "custom" && !planner.presets[option.value];
+    }
     const providers = { esri: "Esri", google: "Google" };
     const provider = providers[planner.map.provider];
     if (provider) byId("reference-imagery").options[0].textContent = `Camera map (${provider})`;
     for (const provider of planner.reference_providers ?? []) {
       byId("reference-imagery").add(new Option(providers[provider], provider));
     }
-    const imageReady = new Promise((resolve, reject) => { terrain.onload = resolve; terrain.onerror = reject; });
-    terrain.src = "/map.png";
-    await imageReady;
-    byId("attribution").textContent = [`${planner.map.resolution_m_per_px} m/px`, planner.map.attribution]
-      .filter(Boolean).join(" · ");
-    document.querySelector(".map-overlay span").style.transform =
-      `rotate(${-(planner.map.rotation_clockwise_deg ?? 0)}deg)`;
-    new ResizeObserver(() => {
-      if (!map.clientWidth || !map.clientHeight) return;
-      width = map.clientWidth;
-      height = map.clientHeight;
-      const pixelRatio = Math.min(2, window.devicePixelRatio || 1);
-      map.width = Math.round(width * pixelRatio);
-      map.height = Math.round(height * pixelRatio);
-      context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
-      draw();
-    }).observe(map);
+    await loadMap(planner.map, planner.launch, "/map.png");
     routeList();
     status();
+  } catch (failure) { error(failure.message || "Unable to load the map."); }
+  try {
     await refreshHistory();
     const params = new URLSearchParams(window.location.search);
     const runId = params.get("run");
@@ -693,7 +692,7 @@ async function init() {
     if (runId && /^[a-f0-9]{12}$/.test(runId)) await openRun(runId);
     else if (active) await openRun(active);
     if (requestedView === "orbit") showTab("orbit");
-    tick();
-  } catch (failure) { error(failure.message || "Unable to load the map."); }
+  } catch (failure) { error(failure.message); }
+  tick();
 }
 init();

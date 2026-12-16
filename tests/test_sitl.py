@@ -27,7 +27,10 @@ from sitl.protocol import ServoFrame, attitude_quaternion, sensor_datagram
 from sitl.realtime import pace, resize_observation
 from sitl.route import Mission, RouteProgress, flight_envelope
 from sitl.vision import PoseVelocity, publish_pose
-from visualization.mission import MissionHTTP, Missions, read_track
+from control.missions import Missions
+from control.server import MissionHTTP
+from visualization.flight_replay import export_sitl_replay
+from visualization.recordings import read_track
 
 
 class SITLProtocolTests(unittest.TestCase):
@@ -149,7 +152,7 @@ class MissionHTTPTests(unittest.TestCase):
         self.missions = Mock()
         self.missions.planner.return_value = {"presets": {}}
         self.missions.start.return_value = "53e1e82e3433"
-        with patch.dict("visualization.mission.os.environ", environment, clear=True):
+        with patch.dict("control.server.os.environ", environment, clear=True):
             server = self.enterContext(MissionHTTP(0, self.missions))
         worker = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
         worker.start()
@@ -199,12 +202,14 @@ class MissionTests(unittest.TestCase):
             validate_arduplane_binary(binary)
 
     def test_windows_stop_signals_the_flight_group(self):
-        missions = Missions.__new__(Missions)
+        output = Path(self.enterContext(TemporaryDirectory()))
+        missions = Missions(output / "arduplane.exe", output, 6350)
+        missions.active = "test-flight"
         missions.process = Mock()
         missions.process.poll.return_value = None
         missions.stopping = False
-        with (patch("visualization.mission.sys", SimpleNamespace(platform="win32")),
-              patch("visualization.mission.signal.CTRL_BREAK_EVENT", 1, create=True)):
+        with (patch("control.processes.sys", SimpleNamespace(platform="win32")),
+              patch("control.processes.signal.CTRL_BREAK_EVENT", 1, create=True)):
             missions.stop()
             missions.stop()
         missions.process.send_signal.assert_called_once_with(1)
@@ -212,14 +217,16 @@ class MissionTests(unittest.TestCase):
         self.assertTrue(missions.stopping)
 
     def test_windows_stop_kills_the_tree_without_a_console(self):
-        missions = Missions.__new__(Missions)
+        output = Path(self.enterContext(TemporaryDirectory()))
+        missions = Missions(output / "arduplane.exe", output, 6350)
+        missions.active = "test-flight"
         missions.process = Mock(pid=123)
         missions.process.poll.return_value = None
         missions.process.send_signal.side_effect = OSError("no console")
         missions.stopping = False
-        with (patch("visualization.mission.sys", SimpleNamespace(platform="win32")),
-              patch("visualization.mission.signal.CTRL_BREAK_EVENT", 1, create=True),
-              patch("visualization.mission.subprocess.run", return_value=SimpleNamespace(returncode=0)) as run):
+        with (patch("control.processes.sys", SimpleNamespace(platform="win32")),
+              patch("control.processes.signal.CTRL_BREAK_EVENT", 1, create=True),
+              patch("control.processes.subprocess.run", return_value=SimpleNamespace(returncode=0)) as run):
             missions.stop()
         self.assertEqual(run.call_args.args[0], ["taskkill.exe", "/PID", "123", "/T", "/F"])
         self.assertTrue(missions.stopping)
@@ -277,6 +284,9 @@ class MissionTests(unittest.TestCase):
             regenerated = missions.replay(run_id).read_text()
             self.assertIn('"attribution":"Recorded provider"', regenerated)
             self.assertIn("function createSoftwareRenderer", regenerated)
+            (run / "guidance.json").write_text(json.dumps({"waypoint_ne_m": [0, 0], "capture_radius_m": 45}))
+            standalone = export_sitl_replay(run, run / "standalone.html").read_text()
+            self.assertEqual(standalone, regenerated)
             image.unlink()
             self.assertEqual(missions.replay(run_id).read_text(), regenerated)
 

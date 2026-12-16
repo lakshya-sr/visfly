@@ -224,3 +224,7 @@ __marimo__/
 
 # Generated simulator outputs
 /outputs/
+
+# Dashboard-created configuration copies
+/config/dashboard-*.json
+/config/dashboard-*.parm

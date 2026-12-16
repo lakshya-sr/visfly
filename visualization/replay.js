@@ -207,21 +207,14 @@ function aircraftParts() {
   return parts;
 }
 
-function latestIndex(samples, time) {
-  let low = 0;
-  let high = samples.length;
-  while (low < high) {
-    const middle = (low + high) >> 1;
-    if (samples[middle][0] <= time) low = middle + 1;
-    else high = middle;
-  }
-  return low - 1;
-}
-
 async function startReplay() {
   const data = JSON.parse(byId("replay-data").textContent);
   const live = data.live === true;
   const flight = data.flight || [];
+  const hostFrame = live ? null : window.frameElement;
+  const sharedPlayback = hostFrame?.visflyPlayback;
+  const playback = sharedPlayback ?? createPlayback();
+  const timestamp = sample => sample[0];
   // The mesh starts at C172 scale. Keep the same display enlargement for the RC model.
   const aircraftScale = data.aircraft_model === "Rascal" ? 3 * (9.17 * 0.3048) / 10.9 : 3;
   let route = data.route;
@@ -286,8 +279,6 @@ async function startReplay() {
     for (const id of ["waypoint-row", "fix-row", "fused-row"]) byId(id).hidden = !route;
   }
 
-  let firstTime = 0;
-  let lastTime = 0;
   let sceneCenter, sceneSpan, far;
 
   function updateBounds() {
@@ -305,24 +296,20 @@ async function startReplay() {
     far = Math.max(5000, 4 * sceneSpan, 4 * Math.hypot(...subtract(nw, se)));
   }
 
-  const seek = byId("seek");
-  const play = byId("play");
-  const speed = byId("speed");
   const followLatest = byId("follow-latest");
   const tiltInput = byId("tilt");
   const tiltValue = byId("tilt-value");
   const panButton = byId("pan-mode");
 
   function updateTimeline() {
-    firstTime = flight[0]?.[0] ?? 0;
-    lastTime = flight.at(-1)?.[0] ?? 0;
-    seek.min = String(firstTime);
-    seek.max = String(lastTime);
-    play.disabled = seek.disabled = speed.disabled = firstTime === lastTime;
     followLatest.disabled = !flight.length;
+    return playback.setBounds(flight[0]?.[0] ?? 0, flight.at(-1)?.[0] ?? 0);
   }
 
-  updateTimeline();
+  if (!sharedPlayback) {
+    playback.reset(live);
+    updateTimeline();
+  }
   byId("run").textContent = data.run || "";
   byId("credit").textContent = data.attribution;
   byId("live-controls").hidden = !live;
@@ -336,11 +323,6 @@ async function startReplay() {
   updateBounds();
 
   let view = "overview";
-  let time = firstTime;
-  let following = live;
-  let playing = false;
-  let lastFrame = null;
-  let animationId;
   let zoom = 1;
   let pan = [0, 0];
   let tilt = null;
@@ -349,6 +331,8 @@ async function startReplay() {
   let panMode = false;
 
   function render() {
+    if (!canvas.clientWidth || !canvas.clientHeight) return;
+    const { time, last } = playback.state;
     const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
     const density = renderer ? pixelRatio : Math.min(pixelRatio, 1000 / Math.max(canvas.clientWidth, canvas.clientHeight, 1));
     const width = Math.max(1, Math.round(canvas.clientWidth * density));
@@ -358,7 +342,7 @@ async function startReplay() {
       canvas.height = height;
     }
     const aspect = width / height;
-    const tick = latestIndex(flight, time);
+    const tick = sampleIndexAt(flight, time, timestamp);
     const [currentTime, center, axes] = flight[tick] || [time, sceneCenter, null];
     const next = flight[tick + 1];
     const position = next
@@ -387,7 +371,7 @@ async function startReplay() {
     begin(width, height, matrix);
     draw(ground, "TRIANGLES", [0.89, 0.92, 0.95, 1], { textured: true });
 
-    const navIndex = latestIndex(nav, time);
+    const navIndex = sampleIndexAt(nav, time, timestamp);
     const update = nav[navIndex];
     for (const [index, waypoint] of waypoints.entries()) {
       const target = update ? update[3] : 0;
@@ -427,51 +411,15 @@ async function startReplay() {
       fix.dataset.withheld = String(status === "withheld");
       fix.textContent = status.replaceAll("_", " ") + (age == null ? "" : " · " + age.toFixed(2) + " s old");
     }
-    followLatest.setAttribute("aria-pressed", String(following));
-    play.textContent = playing ? "Pause" : time === lastTime && firstTime < lastTime ? "Replay" : "Play";
-    seek.value = String(time);
-    byId("clock").textContent = axes ? time.toFixed(2) + " / " + lastTime.toFixed(2) + " s" : "—";
+    byId("clock").textContent = axes ? time.toFixed(2) + " / " + last.toFixed(2) + " s" : "—";
   }
 
-  function animate(wallTime) {
-    if (!playing) return;
-    if (lastFrame !== null) {
-      time = Math.min(lastTime, time + (wallTime - lastFrame) * Number(speed.value) / 1000);
-    }
-    lastFrame = wallTime;
-    if (time < lastTime) animationId = requestAnimationFrame(animate);
-    else playing = false;
-    render();
+  const releasePlayback = bindPlayback(playback, { play: byId("play"), seek: byId("seek"), speed: byId("speed"),
+    follow: followLatest }, render);
+  if (sharedPlayback) {
+    hostFrame.releasePlayback = releasePlayback;
+    window.addEventListener("pagehide", releasePlayback, { once: true });
   }
-
-  function pause() {
-    playing = false;
-    cancelAnimationFrame(animationId);
-  }
-
-  play.addEventListener("click", () => {
-    following = false;
-    if (playing) pause();
-    else {
-      playing = true;
-      if (time === lastTime) time = firstTime;
-      lastFrame = null;
-      animationId = requestAnimationFrame(animate);
-    }
-    render();
-  });
-  seek.addEventListener("input", () => {
-    pause();
-    following = false;
-    time = Number(seek.value);
-    render();
-  });
-  followLatest.addEventListener("click", () => {
-    pause();
-    following = true;
-    time = lastTime;
-    render();
-  });
 
   function resetCamera() {
     zoom = 1;
@@ -551,17 +499,14 @@ async function startReplay() {
   if (live) {
     installLiveFeed(data.terrain_id, {
       header(record, name) {
-        pause();
-        following = true;
         route = record.route;
         byId("run").textContent = name;
         flight.length = nav.length = 0;
-        time = 0;
-        updateTimeline();
         updateWaypoints();
         updateTrails();
         updateBounds();
-        render();
+        playback.reset(true);
+        if (!updateTimeline()) render();
       },
       frames(records) {
         for (const { pose, navigation } of records) {
@@ -572,11 +517,9 @@ async function startReplay() {
         const limit = 1600;
         if (flight.length > limit) flight.splice(0, flight.length - limit);
         if (nav.length > limit) nav.splice(0, nav.length - limit);
-        updateTimeline();
-        time = following ? lastTime : Math.max(time, firstTime);
         updateTrails();
         updateBounds();
-        render();
+        if (!updateTimeline()) render();
       },
     });
   }

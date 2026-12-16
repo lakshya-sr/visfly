@@ -8,5 +8,5 @@ python=.venv/bin/python
 "$python" -m pip check
 test -f outputs/tools/satellite-imagery-downloader/src/image_downloading.py
 timeout 10s outputs/tools/arduplane --help >/dev/null
-"$python" main.py --config config/dataset_demo.json
+"$python" -m simulation --config config/dataset_demo.json
 "$python" .devcontainer/check-mission.py
